@@ -1,0 +1,20 @@
+{
+  "domain": "lixiang_auto",
+  "name": "Li Auto",
+  "codeowners": [
+    "@C3H3-AI"
+  ],
+  "config_flow": true,
+  "dependencies": [
+    "http"
+  ],
+  "documentation": "https://github.com/C3H3-AI/ha-lixiang",
+  "integration_type": "hub",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/C3H3-AI/ha-lixiang/issues",
+  "loggers": [
+    "lixiang_auto"
+  ],
+  "requirements": [],
+  "version": "1.7.2"
+}
