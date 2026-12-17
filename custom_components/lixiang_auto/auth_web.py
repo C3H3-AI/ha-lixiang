@@ -209,7 +209,11 @@ class LiXiangLoginCreateView(HomeAssistantView):
 
     url = "/lixiang-login/create"
     name = "api:lixiang_auto:login_create"
-    requires_auth = False
+    # ★ 2026-12-17：该端点会【创建登录会话】（传入手机号+密码 + device_id 建
+    #   一个 /lixiang-login?token= 会话），此前 requires_auth=False →
+    #   任何未登录 HA 的客户端都能匿名 POST 建会话。改为要求 HA 登录
+    #   （前端 login_page.html 只调 /lixiang-login/status，不存在匿名调用方）。
+    requires_auth = True
 
     async def post(self, request: web.Request) -> web.Response:
         try:

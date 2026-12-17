@@ -142,7 +142,7 @@ def run_with_retry(
     policy: ResultPolicy = POLICY_VSS,
     before_retry: Callable[[], None] | None = None,
 ) -> T:
-    """执行 call，遇到 TokenExpired 时清 token 并重试。
+    """执行 call，遇到 token 失效（401）时清 token 并重试。
 
     参数
     ----
@@ -153,19 +153,29 @@ def run_with_retry(
 
     返回
     ----
-    call() 的结果；重试用尽后抛出最后一次的 TokenExpired。
+    call() 的结果；重试用尽后抛出最后一次的 token 失效异常。
 
     行为
     ----
-    · 非 TokenExpired 的异常直接透传（不吞异常）
+    · 只有 token 失效类异常（is_token_expired 判定）才重试
+    · 其他异常直接透传（不吞异常）
     · max_retries=0 时不重试，直接抛
     · 每次重试都调 on_token_expired（清缓存）+ before_retry
+
+    ★ 2026-12-17：此前只 `except TokenExpired`，但 `_signed_call_raw` 遇
+      HTTP 401 抛的是普通 `LiApiError`（`urllib.error.HTTPError` 分支），
+      不是 `TokenExpired` 子类 → 这里根本不会命中 ⇒「401 自动重试」
+      自 2026-09-23 引入以来从未真正生效过（用户只能点两次才成功）。
+      改为用兼容层 `is_token_expired` 判定（结构化类型 / status==401 /
+      旧消息格式三种都认），与 `li_api` 另一处 401 兼容写法保持一致。
     """
     attempts = 0
     while True:
         try:
             return call()
-        except TokenExpired as err:
+        except Exception as err:  # noqa: BLE001  —— 由 is_token_expired 精确筛选
+            if not is_token_expired(err):
+                raise  # 非 token 失效：原样透传（不吞异常）
             if not policy.retry_on_token_expired or attempts >= policy.max_retries:
                 raise
             attempts += 1

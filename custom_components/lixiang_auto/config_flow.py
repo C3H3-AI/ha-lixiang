@@ -419,11 +419,14 @@ class LiCarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
                 if ok:
                     break
 
-            if _i < len(_RETRY_GAPS) - 1:
-                _LOGGER.info(
-                    "设备尚未受信任，%d 秒后重试（第 %d/%d 次）",
-                    _gap, _i + 1, len(_RETRY_GAPS))
-                await _asyncio.sleep(_gap)
+                # ★ 2026-12-17：此前这两行缩进在 for 外面 —— 7 次 try_login
+                #   背靠背连发（每次都撞 429 限流），只在最后睡一次。
+                #   修复后每次失败按 _RETRY_GAPS 等 _gap 秒再试（1/2/3/5/5/8/10）。
+                if _i < len(_RETRY_GAPS) - 1:
+                    _LOGGER.info(
+                        "设备尚未受信任，%d 秒后重试（第 %d/%d 次）",
+                        _gap, _i + 1, len(_RETRY_GAPS))
+                    await _asyncio.sleep(_gap)
 
         if not ok:
             _LOGGER.info(
