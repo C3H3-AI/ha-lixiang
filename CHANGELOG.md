@@ -4,7 +4,7 @@
 
 ---
 
-## [Unreleased] — 2026-12-17
+## [1.7.3] — 2026-12-18
 
 > 修复 + 性能/健壮性优化（参照社区 fork `shinnaluo/ha-lixiang` 的改进，逐项在本仓库核对后落地）。
 
@@ -35,6 +35,22 @@
 - **只读接口 keep-alive**：VSS `vss:get-batch` / 通知列表 / M 系 `real-time-state` /
   travel 等幂等只读请求改走线程局部 `http.client.HTTPSConnection`（省掉每轮 TLS 握手）；
   连接层异常自动回退原 `urllib` 路径；**车控等命令请求不走 keep-alive**（避免重试重复下发）。
+
+### 服务输入校验 / 工程质量
+
+- **14 个服务补 `vol.Schema`**（新文件 `service_schemas.py`）：
+  `extra=vol.ALLOW_EXTRA`（老脚本多余字段不报错）、类型宽松（`Coerce(int)` 接受 "2026"/2026）、
+  必填对齐 handler 要求（`create_task` 的 name/actions、`get_file_urls` 的 file_keys、
+  `update_task`/`delete_task` 的 config_id）；可选字段容忍 `None`；config_id 拒绝空值。
+- **`strings.json` 补 `rate_limited`**（与 `translations/zh-Hans.json` 一致；修 v1.7.1 遗留）
+- **`by_freq`/`paths_for` 结果缓存**、**派生信号 eval globals 提到模块级**（不再每轮复制 `signals.__dict__`）
+- **清掉 12 处未定义名**（`__init__.py` 的 `json`/`Any`/`CONF_ACCESS_TOKEN`/`safe_filename_token` 顺序，
+  `button.py` 的 `_label`/`err`，`diag_redact.__all__` 的 `LOCATION_SIGNAL_IDS`）
+  —— 都是历史遗留、运行时 NameError 隐患（只在对应路径被走到时炸）
+- **CI**：新增 pyflakes 未定义名字检查；敏感扫描未配置 `SENSITIVE_PATTERNS` 时用内置默认规则
+  （手机号/内网 IP，仅告警，不再空转跳过）；`actions/checkout@v5`、`setup-python@v6`
+- **manifest**：补 `after_dependencies`(frontend)、`categories`；`loggers` 改为完整名
+- **brand 图标**：`icon.png` 192→256、`icon@2x.png` 384→512（HA 规范尺寸）
 
 ---
 
