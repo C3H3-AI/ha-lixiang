@@ -821,11 +821,17 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                 import math as _math
                 from . import signals as _signals_mod
                 _eval_globals = {**_signals_mod.__dict__, "math": _math}
+                # ★ 2026-12-17：`eval(compute)` 结果按 compute 字符串缓存，
+                #   只编译一次（原先每轮每信号重新 eval 编译）。
+                _eval_cache = self.__dict__.setdefault("_compute_eval_cache", {})
                 for _k, _spec in _SIGNALS.items():
                     _compute = getattr(_spec, "compute", None)
                     if _compute and _k not in data["vss"]:
                         try:
-                            _fn = eval(_compute, _eval_globals)
+                            _fn = _eval_cache.get(_compute)
+                            if _fn is None:
+                                _fn = eval(_compute, _eval_globals)
+                                _eval_cache[_compute] = _fn
                             _raw = _fn(data["vss"])
                             data["vss"][_k] = {"value": _raw, "computed": True}
                             _LOGGER.debug("派生信号 %s = %r（输入键 %s）",

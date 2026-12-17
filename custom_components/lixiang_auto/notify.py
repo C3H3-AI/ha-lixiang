@@ -151,10 +151,26 @@ class _NotifyPoller:
         self._seen: set[str] = set()
         self._first_run = True
         self._unsub = None
+        # ★ 2026-12-17：失败退避 —— 连续失败时指数拉长间隔（60s→120s→…封顶 30min），
+        #   成功一次就回到 60s。此前每 60s 都重试一次：被限流/服务异常时会
+        #   持续轰炸服务端（MMS 有风控），且日志刷屏。
+        self._fail_count = 0
+
+    def _interval(self) -> timedelta:
+        if self._fail_count <= 0:
+            return POLL_INTERVAL
+        secs = min(60 * (2 ** (self._fail_count - 1)), 1800)
+        return timedelta(seconds=secs)
+
+    def _reschedule(self) -> None:
+        if self._unsub is not None:
+            self._unsub()
+            self._unsub = None
+        self._unsub = async_track_time_interval(
+            self._hass, self._async_poll, self._interval())
 
     def start(self) -> None:
-        self._unsub = async_track_time_interval(
-            self._hass, self._async_poll, POLL_INTERVAL)
+        self._reschedule()
         # 立即拉一次（只记录，不触发事件，避免重启后刷屏）
         self._hass.async_create_task(self._async_poll(None))
 
@@ -171,13 +187,19 @@ class _NotifyPoller:
             _LOGGER.debug("通知轮询已停止")
 
     async def _async_poll(self, _now) -> None:
-        
         try:
             msgs = await self._hass.async_add_executor_job(
                 self._api.get_notifications, 1, 20, 1)
         except Exception as err:  # noqa: BLE001
-            _LOGGER.warning("拉取服务器通知失败: %s", err)
+            self._fail_count += 1
+            _LOGGER.warning("拉取服务器通知失败(连续 %d 次): %s",
+                            self._fail_count, err)
+            self._reschedule()
             return
+        if self._fail_count:
+            _LOGGER.info("通知轮询恢复（此前连续失败 %d 次）", self._fail_count)
+            self._fail_count = 0
+            self._reschedule()
 
         _LOGGER.debug("拉到 %d 条通知", len(msgs))
         new_items = []

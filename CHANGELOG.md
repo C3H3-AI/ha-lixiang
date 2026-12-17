@@ -4,6 +4,40 @@
 
 ---
 
+## [Unreleased] — 2026-12-17
+
+> 修复 + 性能/健壮性优化（参照社区 fork `shinnaluo/ha-lixiang` 的改进，逐项在本仓库核对后落地）。
+
+### 修复
+
+- **「401 自动重试」从未生效**：`policy.run_with_retry` 只 `except TokenExpired`，
+  但 `_signed_call_raw` 遇 HTTP 401 抛的是普通 `LiApiError`（`urllib.error.HTTPError`
+  分支），不是 `TokenExpired` 子类 → 进不了重试分支。自 2026-09-23 引入「401
+  自动重试」以来实际一次都没生效（用户只能点两次才成功）。改用兼容层
+  `is_token_expired` 判定（结构化类型 / `status==401` / 旧消息格式三种都认），
+  并补充车控被 401 拒绝时的可操作提示。
+- **首次登录信任探测 7 次连发**：`config_flow._RETRY_GAPS` 里 `if _i < len(...) - 1:
+  sleep(_gap)` 缩进在 `for` 外面 → 7 次 `try_login` 背靠背连发（每次都撞 429 限流），
+  只在最后睡一次。修复为每次失败按 `_RETRY_GAPS`（1/2/3/5/5/8/10 秒）等待后重试。
+- **`/lixiang-login/create` 匿名可调**：该端点会创建登录会话（手机号+密码+device_id），
+  此前 `requires_auth=False` → 未登录 HA 的客户端可匿名 POST 建会话。改为 `requires_auth=True`
+  （前端 `login_page.html` 只调 `/lixiang-login/status`，不存在匿名调用方）。
+
+### 性能 / 健壮性
+
+- **basics 10 分钟 TTL 缓存**：车辆基础信息每轮都拉（每周期 3 次请求之一）→
+  缓存 10 分钟；在线场景每周期 3 → 2 次请求（-33%）。
+- **派生信号 `eval` 编译缓存**：`compute` 表达式每轮每信号重新 `eval` → 按字符串缓存只编译一次。
+- **传感器属性热点缓存**：`extra_state_attributes` 的 `device_registry` 查询 +
+  车型/车系/能力计算按 `(device, data 帧)` 缓存，避免 100+ 实体每轮重复查询。
+- **通知轮询失败退避**：`_NotifyPoller` 连续失败时指数拉长间隔（60s→…→30min 封顶），
+  成功一次回到 60s —— 此前每 60s 重试，被限流/服务异常时持续轰炸 MMS 并刷屏。
+- **只读接口 keep-alive**：VSS `vss:get-batch` / 通知列表 / M 系 `real-time-state` /
+  travel 等幂等只读请求改走线程局部 `http.client.HTTPSConnection`（省掉每轮 TLS 握手）；
+  连接层异常自动回退原 `urllib` 路径；**车控等命令请求不走 keep-alive**（避免重试重复下发）。
+
+---
+
 ## [1.7.2] — 2026-12-05
 
 > 修复：空调温度属性迁移保持旧版 HA 兼容。

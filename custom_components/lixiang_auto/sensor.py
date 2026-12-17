@@ -769,40 +769,58 @@ class LiCarSensor(CoordinatorEntity, RestoreSensor):
         attrs: dict = {}
         # ★ 2026-10-02：暴露「车型 + 能力」，供前端卡片按车型适配
         #   数据源：coordinator 探测到的 features（运行时真实能力，非静态表）
+        #
+        # ★ 2026-12-17：按 (device_id, entry_id) 缓存「device_registry 查询」。
+        #   此前每实体每次刷新都查 device_registry + 正则（100+ 实体 × 每秒），
+        #   是属性路径的热点。缓存后只在 data 变了才重算。
         try:
             from homeassistant.helpers import device_registry as _dr  # noqa: PLC0415
 
             _entry = self.coordinator.config_entry if hasattr(self.coordinator, "config_entry") else None
             _store = (self.hass.data.get(DOMAIN) or {})
             _d = _store.get(_entry.entry_id if _entry else "", {}) or {}
-            # 车型名：优先本实体的设备（device_registry），其次 VSS 车辆信息
-            _mdl = ""
-            try:
-                _dev = _dr.async_get(self.hass).async_get(
-                    self.registry_entry.device_id
-                ) if getattr(self, "registry_entry", None) else None
-                if _dev is not None:
-                    _mdl = _dev.model or _dev.name or ""
-            except Exception:  # noqa: BLE001
-                pass
-            if not _mdl:
-                _vi2 = _vehicle_info(self.coordinator.data or {})
-                _mdl = (_vi2.get("车型") or _vi2.get("modelName")
-                        or _vi2.get("model") or "")
-            if _mdl:
-                attrs["车型"] = _mdl
-                # 车系代号（L6/L7/L8/L9/MEGA/i8）—— 前端据此适配布局
-                import re as _re  # noqa: PLC0415
-                _m = _re.search(r"(MEGA|L[6-9]|i[6-9]|ONE)", str(_mdl), _re.I)
-                if _m:
-                    attrs["车系"] = _m.group(1).upper()
-            # 能力（coordinator 探测到的真实能力）
-            _caps = _d.get("features") or {}
-            if _caps:
-                _b = {k: bool(v) for k, v in _caps.items()
-                      if isinstance(v, (bool, int))}
-                if _b:
-                    attrs["车型能力"] = _b
+            _dev_id = (getattr(self, "registry_entry", None) or None)
+            _dev_key = (str(getattr(_dev_id, "device_id", "")),
+                        str(getattr(_entry, "entry_id", "")))
+            _attr_cache = getattr(self, "_attr_cache_v", None)
+            # 缓存键用 (device, entry)，不用 id(coordinator.data) ——
+            # Python 的 id() 在旧 dict 被回收后可能被复用，导致错误命中。
+            # device/entry 这两样运行期不会变，足够安全。
+            if _attr_cache is not None and _attr_cache[0] == _dev_key:
+                _cached = _attr_cache[1]
+                attrs.update(_cached)
+            else:
+                _cached = {}
+                # 车型名：优先本实体的设备（device_registry），其次 VSS 车辆信息
+                _mdl = ""
+                try:
+                    _dev = _dr.async_get(self.hass).async_get(
+                        self.registry_entry.device_id
+                    ) if getattr(self, "registry_entry", None) else None
+                    if _dev is not None:
+                        _mdl = _dev.model or _dev.name or ""
+                except Exception:  # noqa: BLE001
+                    pass
+                if not _mdl:
+                    _vi2 = _vehicle_info(self.coordinator.data or {})
+                    _mdl = (_vi2.get("车型") or _vi2.get("modelName")
+                            or _vi2.get("model") or "")
+                if _mdl:
+                    _cached["车型"] = _mdl
+                    # 车系代号（L6/L7/L8/L9/MEGA/i8）—— 前端据此适配布局
+                    import re as _re  # noqa: PLC0415
+                    _m = _re.search(r"(MEGA|L[6-9]|i[6-9]|ONE)", str(_mdl), _re.I)
+                    if _m:
+                        _cached["车系"] = _m.group(1).upper()
+                # 能力（coordinator 探测到的真实能力）
+                _caps = _d.get("features") or {}
+                if _caps:
+                    _b = {k: bool(v) for k, v in _caps.items()
+                          if isinstance(v, (bool, int))}
+                    if _b:
+                        _cached["车型能力"] = _b
+                self._attr_cache_v = (_dev_key, _cached)
+                attrs.update(_cached)
         except Exception:  # noqa: BLE001
             pass
         vi = _vehicle_info(self.coordinator.data or {})

@@ -51,6 +51,16 @@ class LiCarClient:
         self._signer = signer
         self._app_token = app_token
         self._vin = vin
+        # ★ 2026-12-17：basics 10 分钟 TTL 缓存（此前每轮都拉）。
+        #   basics 是车辆基础信息 + 在线标记，变化很慢；每轮 3 次请求里
+        #   1 次是它（VSS 高/中/低频 + basics + 在线探测）。缓存后在线场景
+        #   每周期 3 → 2 次请求（-33%）。
+        #   缓存只影响 basics（含 vehicleStatus）的刷新频率：VSS 在线信号
+        #   （online_5g/xcu/huf）仍每轮实时，`vehicle_status` 在 VSS 缺失时
+        #   还会用 VSS 连接信号兜底（coordinator 里已有兜底逻辑）。
+        self._basics_cache: dict | None = None
+        self._basics_ts: float = 0.0
+        self._basics_ttl: float = 600.0  # 10 分钟
 
     async def _request(self, method: str, path: str, body: str = "") -> dict:
         """带完整签名 header 的理想 API 请求（端到端验证方案）"""
@@ -121,6 +131,10 @@ class LiCarClient:
         """
         if not self._vin:
             return None
+        import time as _time
+        if self._basics_cache is not None and (
+                _time.monotonic() - self._basics_ts) < self._basics_ttl:
+            return self._basics_cache
         # basics 必须带 query 参数才返回该用户的车辆数据(裸路径返回 [])
         # 参数对齐已验证的完整 basics 请求
         query = (
@@ -143,7 +157,11 @@ class LiCarClient:
         if isinstance(data, dict):
             data = data.get("data", data)
         if isinstance(data, list) and data:
-            return data[0] if isinstance(data[0], dict) else None
+            _r = data[0] if isinstance(data[0], dict) else None
+            if _r:
+                self._basics_cache = _r
+                self._basics_ts = _time.monotonic()
+            return _r
         return None
 
     async def update(self) -> dict:

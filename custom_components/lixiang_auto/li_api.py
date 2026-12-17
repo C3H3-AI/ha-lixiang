@@ -750,6 +750,90 @@ class _TokenExpired(TokenExpired):
     """
 
 
+# ── 只读接口 keep-alive（2026-12-17，省掉每轮 TLS 握手）──────────────────────
+#   背景：VSS 轮询 / 通知列表 / 实时状态 / travel 都是「幂等只读」，
+#   之前每次 urllib.request.urlopen 都新建 TLS 连接；一天约 4300 次握手。
+#   这里用线程局部 http.client.HTTPSConnection 复用连接。
+#   · 仅对这些只读方法启用（见 _KA_READONLY_PREFIXES 白名单）
+#   · 任何连接层异常 → 关闭缓存连接并【回退到原 urllib 路径】（最差回到现状）
+#   · 响应 `Connection: close` 或 HTTP>=400 → 丢连接（下次重新建）
+#   · 车控/命令类 POST 不走这里（防止重试时重复下发）
+import http.client as _http_client
+import threading as _threading
+
+_KA_TLS = _threading.local()
+
+# 只读路径白名单（幂等 GET / VSS 批读 POST）
+_KA_READONLY_PREFIXES = (
+    "/ssp-cloud-vss-service/mobile/vss/get-batch",
+    "/mms-api/",
+    "/ssp-as-mobile-api/v3-0/vehicles/",
+    "/ssp-travel-x-service/",
+    "/ssp-vehicle-control-service/ssp-vehicle-control/cmd-result/",
+)
+
+
+def _ka_allowed(method: str, path: str) -> bool:
+    if not path.startswith(_KA_READONLY_PREFIXES):
+        return False
+    # 只读：GET，或 vss get-batch 的 POST（幂等批读，非命令下发）
+    if method == "GET":
+        return True
+    return path.startswith("/ssp-cloud-vss-service/mobile/vss/get-batch")
+
+
+def _ka_drop() -> None:
+    conn = getattr(_KA_TLS, "conn", None)
+    if conn is not None:
+        try:
+            conn.close()
+        except Exception:  # noqa: BLE001
+            pass
+    _KA_TLS.conn = None
+
+
+def _ka_json(method: str, path: str, headers: dict, body: str) -> dict:
+    """用 keep-alive 连接发一次 JSON 请求（只读白名单用）。
+
+    抛 LiApiError 的形状与 urllib 路径保持一致：`HTTP {code} ...`。
+    连接层异常会抛 OSError/HTTPException → 调用方回退到 urllib。
+    """
+    host_url = API_APP
+    if "://" in host_url:
+        host = host_url.split("://", 1)[1]
+    else:
+        host = host_url
+    conn = getattr(_KA_TLS, "conn", None)
+    if conn is None:
+        conn = _http_client.HTTPSConnection(host, timeout=20, context=_ssl_ctx())
+        _KA_TLS.conn = conn
+    hdrs = dict(headers)
+    hdrs["Connection"] = "keep-alive"
+    payload = body.encode() if body else None
+    try:
+        conn.request(method, path, body=payload, headers=hdrs)
+        resp = conn.getresponse()
+        raw = resp.read()
+        status = resp.status
+        close = resp.will_close
+    except Exception:
+        _ka_drop()
+        raise  # 连接层异常 → 调用方回退 urllib
+    if close:
+        _ka_drop()
+    if status >= 400:
+        # 与 urllib 路径的 HTTPError 文本对齐（上层用 "400"/"HTTP 401" 判错）
+        try:
+            text = raw.decode()[:200]
+        except Exception:  # noqa: BLE001
+            text = ""
+        raise LiApiError(f"{method} {path}: HTTP {status} {text}")
+    try:
+        return json.loads(raw.decode())
+    except Exception as err:  # noqa: BLE001
+        raise LiApiError(f"{method} {path}: invalid JSON ({err})") from err
+
+
 class LiApiClient:
     """同步版理想客户端: 管理登录会话与 scope token, 提供实时信号读取."""
 
@@ -1280,6 +1364,15 @@ class LiApiClient:
             "Authorization": f"Bearer {bearer}",
             "User-Agent": f"m01/{SIGN_APP_VERSION} (iPad; iOS 16.7.12; Scale/2.00)",
         }
+        # ★ 2026-12-17：只读白名单（vss get-batch 等）走 keep-alive；
+        #   连接层异常自动回退 urllib（最差回到原路径）。
+        if _ka_allowed(method, path):
+            try:
+                return _ka_json(method, path, headers, body)
+            except LiApiError:
+                raise  # 业务/HTTP 错误直接上抛（如 HTTP 401 → 上层重试）
+            except Exception:  # noqa: BLE001  连接层异常 → 回退
+                pass
         req = urllib.request.Request(
             API_APP + path, method=method,
             headers=headers, data=body.encode() if body else None)
@@ -1331,6 +1424,14 @@ class LiApiClient:
             "Authorization": f"Bearer {bearer}",
             "User-Agent": TASK_UA,
         }
+        # ★ 2026-12-17：只读白名单（任务大师 GET 等）走 keep-alive，异常回退 urllib
+        if _ka_allowed(method, path):
+            try:
+                return _ka_json(method, path, headers, body)
+            except LiApiError:
+                raise
+            except Exception:  # noqa: BLE001
+                pass
         req = urllib.request.Request(
             API_APP + path, method=method,
             headers=headers, data=body.encode() if body else None)
@@ -1408,6 +1509,14 @@ class LiApiClient:
             "accept": self._TRAVEL_ACCEPT,
             "Authorization": f"Bearer {bearer}",
         }
+        # ★ 2026-12-17：只读白名单（travel / real-time-state GET）走 keep-alive
+        if _ka_allowed(method, path):
+            try:
+                return _ka_json(method, path, headers, body)
+            except LiApiError:
+                raise
+            except Exception:  # noqa: BLE001
+                pass
         req = urllib.request.Request(API_APP + path, method=method, headers=headers,
                                      data=body.encode() if body else None)
 
@@ -2992,6 +3101,19 @@ class LiApiClient:
                 raise LiCommandError(
                     f"命令下发失败 ({command_key})：{_hint}｜原始错误：{err}",
                     request_id="", result_code=None,
+                ) from err
+            # ★ 2026-12-17：车控被 401 拒绝时给出可操作提示（此前只把
+            #   {"status":401,"error":"Unauthorized"} 原样丢给用户，看不出
+            #   「读数据正常、只有车控被拒」= 车控会话失效）。
+            #   run_with_retry 已经把「401 → 清 token → 重试一次」做过；
+            #   仍走到这里说明重试后依旧被拒。
+            if is_token_expired(err):
+                raise LiCommandError(
+                    f"车控被服务端拒绝（HTTP 401，{command_key}）。"
+                    f"读数据正常、只有车控被拒时，一般是车控会话失效 —— "
+                    f"重载集成或重启 HA 后再试；若仍然拒绝，请确认手机 "
+                    f"App 里当前账号仍是该车车主（原始：{err}）",
+                    request_id="", result_code=401,
                 ) from err
             raise
         request_id = resp.get("requestId") or resp.get("data", {}).get("requestId") or ""
