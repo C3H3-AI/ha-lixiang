@@ -88,6 +88,38 @@ VERSION="${VERSION#v}"
 TAG="v$VERSION"
 
 cd "$REPO_DIR" || die "进不去仓库目录: $REPO_DIR"
+
+# ★ 2026-12-18：未显式传 --body-file 时，自动从 CHANGELOG.md 提取当前版本段作正文。
+#   原因：draft-release.yml 的 --generate-notes 只按「PR 的 label」分组；直推
+#   main 的 commit 不属于任何 PR → 生成出来只有一行 Full Changelog 链接
+#   （v1.7.3 实测）。这里兜底：有 CHANGELOG 段就用它，避免发布页没有变更记录。
+if [[ -z "$BODY_FILE" && -f CHANGELOG.md ]]; then
+  _auto_body="/tmp/li-release-body-$VERSION.md"
+  if python3 - "$VERSION" > "$_auto_body" <<'PYEOF'
+import re, sys
+ver = sys.argv[1]
+text = open('CHANGELOG.md', encoding='utf-8').read()
+line_re = re.compile(r'^## \[([^\]]+)\].*$', re.M)
+matches = list(line_re.finditer(text))
+for i, m in enumerate(matches):
+    if m.group(1) == ver:
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(text)
+        seg = text[start:end]
+        # 去掉末尾的分隔线
+        seg = re.sub(r'\n+---\s*$', '', seg.rstrip())
+        sys.stdout.write(seg.strip())
+        sys.exit(0)
+sys.exit(1)
+PYEOF
+  then
+    if [[ -s "$_auto_body" ]]; then
+      BODY_FILE="$_auto_body"
+      echo "  (自动从 CHANGELOG.md 提取 [${VERSION}] 段作为 Release 正文: $(wc -c <"$BODY_FILE") 字节)"
+    fi
+  fi
+fi
+
 echo "═══════════════════════════════════════════════════════════════════════"
 echo "  发布 $TAG   （仓库: $GH_REPO）$([[ $DRY -eq 1 ]] && echo '   [DRY-RUN]')"
 echo "═══════════════════════════════════════════════════════════════════════"
