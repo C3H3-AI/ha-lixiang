@@ -2473,12 +2473,25 @@ def specs_for(platform: str, features: dict | None = None,
     return keep
 
 
+# ★ 2026-12-18：按频率档位的筛选结果缓存（SIGNALS 是模块级静态表，运行时不变）。
+#   原先 coordinator 每轮对 198 条 SIGNALS 做 3 次全表过滤（by_freq HIGH/MID/LOW）。
+#   缓存按 freq 存 tuple（只读），函数返回新 list（防调用方改缓存）。
+_BY_FREQ_CACHE: dict = {}
+
+
 def by_freq(freq: Freq) -> list[SignalSpec]:
     """按频率档位筛选（coordinator 用）。
 
     ★ 2026-09-24：排除虚拟信号（path 为空）—— 它们不走 VSS 轮询。
     """
-    return [s for s in SIGNALS.values() if s.freq == freq and s.path]
+    _c = _BY_FREQ_CACHE.get(freq)
+    if _c is None:
+        _c = tuple(s for s in SIGNALS.values() if s.freq == freq and s.path)
+        _BY_FREQ_CACHE[freq] = _c
+    return list(_c)
+
+
+_PATHS_CACHE: dict = {}
 
 
 def paths_for(freq: Freq | None = None) -> list[str]:
@@ -2488,11 +2501,16 @@ def paths_for(freq: Freq | None = None) -> list[str]:
 
     ★ 2026-09-24：排除【虚拟信号】（path 为空）——
       它们的值来自 coordinator.data 的其他字段，不通过 VSS 轮询。
+    ★ 2026-12-18：结果缓存（静态表），返回新 list（防调用方改缓存）。
     """
-    items = [s for s in SIGNALS.values() if s.path]
-    if freq is not None:
-        items = [s for s in items if s.freq == freq]
-    return [s.path for s in items]
+    _c = _PATHS_CACHE.get(freq)
+    if _c is None:
+        items = [s for s in SIGNALS.values() if s.path]
+        if freq is not None:
+            items = [s for s in items if s.freq == freq]
+        _c = tuple(s.path for s in items)
+        _PATHS_CACHE[freq] = _c
+    return list(_c)
 
 
 def path_of(key: str) -> str:

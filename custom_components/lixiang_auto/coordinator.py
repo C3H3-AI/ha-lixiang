@@ -16,6 +16,13 @@ from .signals import VSS_PATHS_COMPAT as VSS_PATHS
 from .signals import SIGNALS as _SIGNALS
 from . import vehicle_role as _vr
 
+# ★ 2026-12-18：派生信号 eval 的 globals 模块级一次性构建（原先每轮复制
+#   signals.__dict__ 200+ 项）。eval 需要 signals 模块里的函数（如 _sum_range）
+#   与 math。signals 是静态表，构建一次即可。
+import math as _math
+from . import signals as _signals_mod
+_EVAL_GLOBALS = {**_signals_mod.__dict__, "math": _math}
+
 # ★ 2026-10-09：服务端按【账号角色】限制的功能（实测：家人账号拿不到）
 #   · 任务大师（task-master）
 #   · 充电记录 / 充电量（chargeRecords / monthlyStatistics）
@@ -818,9 +825,7 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                 #   ★ 2026-10-10 修：compute 字符串里的函数（如 _sum_range）
                 #     定义在 signals 模块 —— eval 必须带上它的 globals，
                 #     否则 NameError（实测：range_total_cltc/wltc 一直 unknown）。
-                import math as _math
-                from . import signals as _signals_mod
-                _eval_globals = {**_signals_mod.__dict__, "math": _math}
+                _eval_globals = _EVAL_GLOBALS
                 # ★ 2026-12-17：`eval(compute)` 结果按 compute 字符串缓存，
                 #   只编译一次（原先每轮每信号重新 eval 编译）。
                 _eval_cache = self.__dict__.setdefault("_compute_eval_cache", {})

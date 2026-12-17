@@ -49,6 +49,7 @@ from .const import (
 )
 from .coordinator import LiCarCoordinator
 from .signer import LiCarSigner
+from .service_schemas import SERVICE_SCHEMAS
 
 # ★ 2026-10-09：服务端按【账号角色】限制的功能（实测：家人账号拿不到）
 #   · 任务大师（task-master）
@@ -1554,35 +1555,50 @@ def _async_register_services(hass: HomeAssistant) -> None:
                 f"删除任务失败: {next(iter(result.values())).get('error')}")
         return result
 
-    hass.services.async_register(DOMAIN, SERVICE_REFRESH, _handle_refresh)
-    hass.services.async_register(DOMAIN, SERVICE_WAKEUP, _handle_wakeup)
-    hass.services.async_register(DOMAIN, SERVICE_DUMP_ABILITY, _handle_dump_ability)
+    # ★ 2026-12-18：14 个服务补 vol.Schema 输入校验（见 service_schemas.py）。
+    hass.services.async_register(DOMAIN, SERVICE_REFRESH, _handle_refresh,
+                                 schema=SERVICE_SCHEMAS[SERVICE_REFRESH])
+    hass.services.async_register(DOMAIN, SERVICE_WAKEUP, _handle_wakeup,
+                                 schema=SERVICE_SCHEMAS[SERVICE_WAKEUP])
+    hass.services.async_register(DOMAIN, SERVICE_DUMP_ABILITY, _handle_dump_ability,
+                                 schema=SERVICE_SCHEMAS[SERVICE_DUMP_ABILITY])
 
     hass.services.async_register(DOMAIN, SERVICE_PROBE_SEND_CMD,
-                                 _handle_probe_send_command)
+                                 _handle_probe_send_command,
+                                 schema=SERVICE_SCHEMAS[SERVICE_PROBE_SEND_CMD])
     hass.services.async_register(DOMAIN, SERVICE_DUMP_REALTIME_STATE,
                                   _handle_dump_realtime_state,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_DUMP_REALTIME_STATE])
     hass.services.async_register(DOMAIN, SERVICE_GET_TRAVEL, _handle_get_travel,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_GET_TRAVEL])
     hass.services.async_register(DOMAIN, SERVICE_GET_CHARGE, _handle_get_charge,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_GET_CHARGE])
     hass.services.async_register(DOMAIN, SERVICE_GET_SVM_PHOTO, _handle_get_svm_photo,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_GET_SVM_PHOTO])
     hass.services.async_register(DOMAIN, SERVICE_GET_SENTINEL_VIDEOS,
                                  _handle_get_sentinel_videos,
-                                 supports_response=SupportsResponse.OPTIONAL)
+                                 supports_response=SupportsResponse.OPTIONAL,
+                                 schema=SERVICE_SCHEMAS[SERVICE_GET_SENTINEL_VIDEOS])
     hass.services.async_register(DOMAIN, SERVICE_GET_FILE_URLS,
                                  _handle_get_file_urls,
-                                 supports_response=SupportsResponse.OPTIONAL)
+                                 supports_response=SupportsResponse.OPTIONAL,
+                                 schema=SERVICE_SCHEMAS[SERVICE_GET_FILE_URLS])
     hass.services.async_register(DOMAIN, SERVICE_CREATE_TASK, _handle_create_task,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_CREATE_TASK])
     hass.services.async_register(DOMAIN, SERVICE_GET_TASKS, _handle_get_tasks,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_GET_TASKS])
     hass.services.async_register(DOMAIN, SERVICE_UPDATE_TASK, _handle_update_task,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_UPDATE_TASK])
     hass.services.async_register(DOMAIN, SERVICE_DELETE_TASK, _handle_delete_task,
-                                  supports_response=SupportsResponse.OPTIONAL)
+                                  supports_response=SupportsResponse.OPTIONAL,
+                                  schema=SERVICE_SCHEMAS[SERVICE_DELETE_TASK])
 
     _LOGGER.debug(
         "已注册服务: %s.refresh / %s.wakeup / %s.dump_ability / %s.get_travel",

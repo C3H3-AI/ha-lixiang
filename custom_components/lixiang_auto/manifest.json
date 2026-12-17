@@ -1,6 +1,13 @@
 {
   "domain": "lixiang_auto",
   "name": "Li Auto",
+  "after_dependencies": [
+    "frontend"
+  ],
+  "categories": [
+    "vehicles_transport.cars_evs",
+    "energy.ev_charging"
+  ],
   "codeowners": [
     "@C3H3-AI"
   ],
@@ -13,7 +20,7 @@
   "iot_class": "cloud_polling",
   "issue_tracker": "https://github.com/C3H3-AI/ha-lixiang/issues",
   "loggers": [
-    "lixiang_auto"
+    "custom_components.lixiang_auto"
   ],
   "requirements": [],
   "version": "1.7.2"
