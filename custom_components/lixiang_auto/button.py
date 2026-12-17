@@ -229,17 +229,22 @@ class LiM01ChargeButton(CoordinatorEntity, ButtonEntity):
 
     async def async_press(self) -> None:
         """下发充电启停（M 系 send-command 通道）并等待结果。"""
+        # ★ 2026-12-18：原先这里用了未定义的 `_label` 与 `err`（复制粘贴残留）
+        #   → NameError。改为与其它按钮一致：失败时用 label_command_error 包一层。
+        from homeassistant.exceptions import HomeAssistantError
+        from .li_api import label_command_error as _label
         try:
             res = await self.hass.async_add_executor_job(
                 self._api.send_vehicle_command, self._command_key, {}, True, 30.0)
-            self._last_result = res
-            _LOGGER.info("车控 %s 已执行: %s", self._command_key, res)
-            if not (res or {}).get("ok"):
-                _fail = (res or {}).get("msg") or "下发失败"
-                raise _label(getattr(self, "_attr_name", None) or "车控", _fail) from err
         except Exception as err:  # noqa: BLE001
             _LOGGER.error("车控 %s 失败: %s", self._command_key, err)
             raise _label(getattr(self, "_attr_name", None) or "车控", err) from err
+        self._last_result = res
+        _LOGGER.info("车控 %s 已执行: %s", self._command_key, res)
+        if not (res or {}).get("ok"):
+            _fail = (res or {}).get("msg") or "下发失败"
+            raise HomeAssistantError(
+                f"{getattr(self, '_attr_name', None) or '车控'}：{_fail}")
 
     @property
     def extra_state_attributes(self) -> dict:

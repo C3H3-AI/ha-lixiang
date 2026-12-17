@@ -11,7 +11,9 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from typing import Any
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
@@ -37,6 +39,7 @@ from .const import (
     CONF_PASSWORD,
     CONF_PHONE,
     CONF_VIN,
+    CONF_ACCESS_TOKEN,
     CONF_XDEV,
     DEFAULT_APP_TOKEN,
     CONF_IDENTITY_SOURCE,
@@ -810,6 +813,12 @@ def _async_register_services(hass: HomeAssistant) -> None:
         """
         import json as _json  # noqa: PLC0415
         from pathlib import Path as _Path  # noqa: PLC0415
+        # ★ 2026-12-18：原先这行 import 在下面（safe_filename_token 首次使用之后）→
+        #   NameError。移到函数开头。
+        from .diag_redact import (
+            redact_realtime_state, redact_entry_data, summarize_for_log,
+            safe_filename_token,
+        )
 
         target_vin = (call.data or {}).get("vin")
         results: list[dict] = []
@@ -834,10 +843,6 @@ def _async_register_services(hass: HomeAssistant) -> None:
             #   meant to be shared; one miss means "one click sends home address and
             #   control credentials out". Principle: allowlist (new sensitive fields
             #   default to not-exported, not default-to-leaked).
-            from .diag_redact import (
-                redact_realtime_state, redact_entry_data, summarize_for_log,
-                safe_filename_token,
-            )
             _safe = redact_realtime_state(res.get("data") or res)
             _safe["_entry"] = redact_entry_data(dict(entry.data))
             
