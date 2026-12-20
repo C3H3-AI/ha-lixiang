@@ -124,9 +124,9 @@
       }
     },
     "error": {
-      "mesh_invalid": "授权文件缺失、已过期或与车辆不匹配，请检查后重试。",
       "iot2_credential": "凭据无效。",
-      "iot2_app_key": "key 无效。"
+      "iot2_app_key": "key 无效。",
+      "iot2_auth_failed": "授权失败。请检查 HA 登录会话与已保存的凭据/key，未发送任何车控命令。"
     },
     "abort": {
       "iot2_storage": "无法读写本地授权配置，请检查 HA 存储。"

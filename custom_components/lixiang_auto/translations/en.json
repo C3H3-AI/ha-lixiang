@@ -124,7 +124,6 @@
       }
     },
     "error": {
-      "mesh_invalid": "Missing, expired or mismatched authorization file. Check the file and retry.",
       "iot2_credential": "Invalid credential.",
       "iot2_auth_failed": "Authorization failed. Check the HA login session and the saved credential/key. No vehicle command was sent.",
       "iot2_app_key": "Invalid key."
