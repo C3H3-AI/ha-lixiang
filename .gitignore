@@ -30,3 +30,9 @@ docs/*.md
 #   此处显式声明白名单，避免将来调整上方便规则时误伤（2026-10-08 补）。
 !docs/skills/**
 !docs/skills
+
+# Private vehicle authorization material
+limesh_private/
+*.limesh.json
+*.pending.json
+!docs/LIMESH.md

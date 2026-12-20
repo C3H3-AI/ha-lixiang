@@ -22,6 +22,6 @@
   "loggers": [
     "custom_components.lixiang_auto"
   ],
-  "requirements": [],
+  "requirements": ["PyNaCl==1.6.2"],
   "version": "1.7.3"
 }

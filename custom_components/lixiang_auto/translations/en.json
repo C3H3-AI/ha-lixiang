@@ -107,11 +107,37 @@
     "step": {
       "init": {
         "title": "Li Auto options",
-        "description": "Adjust polling and control behaviour.",
+        "description": "Adjust the polling interval (default 60 s, minimum 30 s; intervals that are too short may trigger server rate limits). Selecting LiMesh and submitting asks for the credential and key the first time; it then authorizes and enables LiMesh automatically. To reauthorize, save the Default channel first, then choose LiMesh again.",
         "data": {
           "scan_interval": "Polling interval (seconds)",
-          "enable_control": "Enable remote control"
+          "enable_control": "Enable remote control",
+          "control_channel": "Control channel"
         }
+      },
+      "official_auth": {
+        "title": "LiMesh authorization",
+        "description": "Status: {status}.",
+        "data": {
+          "credential": "Credential",
+          "app_key": "Key"
+        }
+      }
+    },
+    "error": {
+      "mesh_invalid": "Missing, expired or mismatched authorization file. Check the file and retry.",
+      "iot2_credential": "Invalid credential.",
+      "iot2_auth_failed": "Authorization failed. Check the HA login session and the saved credential/key. No vehicle command was sent.",
+      "iot2_app_key": "Invalid key."
+    },
+    "abort": {
+      "iot2_storage": "Cannot access local settings. Check HA storage."
+    }
+  },
+  "selector": {
+    "control_channel": {
+      "options": {
+        "default": "Default",
+        "limesh": "LiMesh"
       }
     }
   },

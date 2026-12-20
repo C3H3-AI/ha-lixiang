@@ -160,7 +160,7 @@ class LiCarTime(CoordinatorEntity, TimeEntity):
             "note": "三个充电模式（按时开始/按时结束/低价充电）共用此时间区间",
         }
         # ★ 2026-09-28：走 JOB 通道 → 标注只读原因
-        attrs.update(job_channel_readonly_attrs(CMD_CHARGE))
+        attrs.update(job_channel_readonly_attrs(CMD_CHARGE, self._api))
         if self._last_result is not None:
             attrs["last_command_result"] = self._last_result
         return attrs

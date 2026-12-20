@@ -248,7 +248,7 @@ class LiCarNumber(CoordinatorEntity, NumberEntity):
         attrs: dict = {"cmd_key": self._cmd_key}
         # ★ 2026-09-28：走 JOB 通道（充电上限）→ 标注只读原因，
         #   让用户知道"点了会失败"是已知限制而不是集成坏了。
-        attrs.update(job_channel_readonly_attrs(self._cmd_key))
+        attrs.update(job_channel_readonly_attrs(self._cmd_key, self._api))
         if self._last_result is not None:
             attrs["last_command_result"] = self._last_result
         return attrs
@@ -261,7 +261,7 @@ class LiCarNumber(CoordinatorEntity, NumberEntity):
         #   App 用的是 /vehicles/charge-threshold-update（同步，无需轮询），
         #   所以这里改成调用它。sync_setter 是 LiApi 上的方法名。
         setter = getattr(self, "_sync_setter", None)
-        if setter:
+        if setter and not self._api.mesh_enabled:
             try:
                 res = await self.hass.async_add_executor_job(
                     getattr(self._api, setter), value)

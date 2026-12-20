@@ -1090,30 +1090,150 @@ class LiCarConfigFlow(config_entries.ConfigFlow, domain=DOMAIN):
 
 
 class LiCarOptionsFlow(config_entries.OptionsFlow):
-    """集成选项：轮询间隔（借鉴 huawei-auto-cloud 的可配置设计）。
+    """集成选项：控制开关、车控方式与轮询间隔。
 
-    华为: 默认 30s，最小 10s
-    我们: 默认 60s，最小 30s（避免服务端风控）
+    第一次选 LiMesh 时要求填写官方客户端签名凭据和 SHS app_key；之后使用
+    当前 HA 手机登录 token 自动完成 FAMILY → VSS → IoT2 → 证书 → 启用。
     """
 
     async def async_step_init(self, user_input=None):
-        if user_input is not None:
-            return self.async_create_entry(title="", data=user_input)
-
+        from homeassistant.helpers import selector
         from .const import (
             CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS,
             MAX_SCAN_INTERVAL_SECONDS, MIN_SCAN_INTERVAL_SECONDS,
         )
-        current = self.config_entry.options.get(
-            CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS)
-        cur_ctrl = self.config_entry.options.get("enable_control", True)
+
+        if user_input is not None:
+            options = {**self.config_entry.options, **user_input}
+            if options.get("control_channel") == "limesh":
+                same_channel = self.config_entry.options.get("control_channel") == "limesh"
+                if same_channel and await self._has_official_iot2_bundle():
+                    return self.async_create_entry(title="", data=options)
+                self._pending_options = options
+                return await self.async_step_official_auth()
+            return self.async_create_entry(title="", data=options)
+
+        source = user_input or {}
+        current = source.get(
+            CONF_SCAN_INTERVAL,
+            self.config_entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL_SECONDS),
+        )
+        cur_ctrl = source.get(
+            "enable_control", self.config_entry.options.get("enable_control", True)
+        )
+        channel = source.get(
+            "control_channel", self.config_entry.options.get("control_channel", "default")
+        )
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({
                 vol.Required("enable_control", default=cur_ctrl): bool,
+                vol.Required("control_channel", default=channel): selector.SelectSelector(
+                    selector.SelectSelectorConfig(
+                        options=["default", "limesh"], translation_key="control_channel",
+                        mode=selector.SelectSelectorMode.DROPDOWN,
+                    )
+                ),
                 vol.Required(CONF_SCAN_INTERVAL, default=current):
                     vol.All(vol.Coerce(int),
                             vol.Range(min=MIN_SCAN_INTERVAL_SECONDS,
                                       max=MAX_SCAN_INTERVAL_SECONDS)),
             }),
+        )
+
+    async def async_step_official_auth(self, user_input=None):
+        import voluptuous as vol
+        from homeassistant.helpers import selector
+        from .iot2_settings import settings_store, updated_settings
+        from .limesh.auth import load_credentials, private_path
+
+        store = settings_store(self.hass, self.config_entry)
+        try:
+            current = await store.async_load() or {}
+        except Exception:
+            return self.async_abort(reason="iot2_storage")
+        errors = {}
+        if user_input is not None:
+            try:
+                updated = updated_settings(current, user_input)
+            except ValueError as error:
+                errors[str(error)] = "iot2_" + str(error)
+            else:
+                try:
+                    await store.async_save(updated)
+                except Exception:
+                    return self.async_abort(reason="iot2_storage")
+                try:
+                    await self._async_authorize_official(updated)
+                except Exception as err:  # noqa: BLE001
+                    _LOGGER.warning("LiMesh 官方授权失败: %s", type(err).__name__)
+                    errors["base"] = "iot2_auth_failed"
+                    current = updated
+                else:
+                    return self.async_create_entry(title="", data=self._pending_options)
+
+        authorized = False
+        if current.get("credential") and current.get("app_key"):
+            try:
+                await self.hass.async_add_executor_job(
+                    load_credentials,
+                    private_path(self.hass, self.config_entry),
+                    self.config_entry.data.get(CONF_VIN),
+                )
+                authorized = True
+            except Exception:
+                authorized = False
+        chinese = self.hass.config.language.startswith("zh")
+        if authorized:
+            status = "已授权" if chinese else "Authorized"
+        elif current.get("credential") and current.get("app_key"):
+            status = "已保存凭据，尚未授权" if chinese else "Credential saved, not authorized"
+        else:
+            status = "未授权" if chinese else "Not authorized"
+        return self.async_show_form(
+            step_id="official_auth",
+            description_placeholders={"status": status},
+            data_schema=vol.Schema({
+                vol.Optional("credential"): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                ),
+                vol.Optional("app_key"): selector.TextSelector(
+                    selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)
+                ),
+            }),
+            errors=errors,
+        )
+
+    async def _has_official_iot2_bundle(self) -> bool:
+        """A bundle is reusable only when both official credentials and the file are valid."""
+        from .iot2_settings import settings_store
+        from .limesh.auth import load_credentials, private_path
+
+        try:
+            current = await settings_store(self.hass, self.config_entry).async_load() or {}
+            if not current.get("credential") or not current.get("app_key"):
+                return False
+            await self.hass.async_add_executor_job(
+                load_credentials,
+                private_path(self.hass, self.config_entry),
+                self.config_entry.data.get(CONF_VIN),
+            )
+            return True
+        except Exception:
+            return False
+
+    async def _async_authorize_official(self, settings):
+        from .const import DOMAIN
+        from .limesh.auth import AuthorizationError, private_path
+        from .limesh.official import authorize
+
+        api = (
+            self.hass.data.get(DOMAIN, {}).get(self.config_entry.entry_id, {}) or {}
+        ).get("li_api")
+        if api is None:
+            raise AuthorizationError("集成条目尚未加载")
+        vin = str(self.config_entry.data.get(CONF_VIN) or getattr(api, "_vin", ""))
+        await self.hass.async_add_executor_job(
+            authorize, api, settings["credential"], settings["app_key"],
+            private_path(self.hass, self.config_entry), vin,
         )

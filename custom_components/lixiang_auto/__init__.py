@@ -592,10 +592,29 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             "仅提供静态车辆信息, 无实时信号."
         )
 
+    if li_api is not None:
+        from .limesh.auth import private_path
+        from .limesh.client import MeshControl
+
+        li_api.configure_mesh(MeshControl(private_path(hass, entry), vin or ""), entry)
+        entry.async_on_unload(li_api.disable_mesh_session)
+
     coordinator = LiCarCoordinator(hass, client, li_api=li_api, entry=entry)
 
     # 首次刷新（验证凭据）
     await coordinator.async_config_entry_first_refresh()
+
+    if li_api is not None:
+        mesh_active = li_api.mesh_enabled
+
+        async def _channel_changed(_hass, _entry):
+            nonlocal mesh_active
+            if mesh_active != li_api.mesh_enabled:
+                mesh_active = li_api.mesh_enabled
+                coordinator.async_update_listeners()
+
+        entry.async_on_unload(entry.add_update_listener(_channel_changed))
+
     # ★ 2026-10-11：加载任务条件/动作字典（读本地 → 立即可用；后台按新鲜度刷新）。
     #   放在 first_refresh 之后：此时 hass/lifecycle 就绪，且不阻塞集成加载
     #   （字典缺失只影响「新建任务」表单，不影响已有任务的展示与开关）。
@@ -740,6 +759,9 @@ SERVICE_DELETE_TASK = "delete_task"
 
 def _async_register_services(hass: HomeAssistant) -> None:
     """注册集成服务（幂等，只在首次调用时注册）。"""
+    from .mesh_probe import register_probe
+
+    register_probe(hass)
     if hass.services.has_service(DOMAIN, SERVICE_REFRESH):
         return
 
@@ -1610,6 +1632,13 @@ def _async_register_services(hass: HomeAssistant) -> None:
         DOMAIN, DOMAIN, DOMAIN, DOMAIN)
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Remove the optional provider secret when deleting the vehicle entry."""
+    from .iot2_settings import settings_store
+
+    await settings_store(hass, entry).async_remove()
+
+
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """卸载条目."""
     unload_ok = await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
@@ -1625,7 +1654,7 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         hass.data[DOMAIN].pop(entry.entry_id)
         # 最后一个条目卸载时移除服务
         if not hass.data.get(DOMAIN):
-            for svc in (SERVICE_REFRESH, SERVICE_WAKEUP, SERVICE_DUMP_ABILITY):
+            for svc in (SERVICE_REFRESH, SERVICE_WAKEUP, SERVICE_DUMP_ABILITY, "probe_limesh_auth"):
                 if hass.services.has_service(DOMAIN, svc):
                     hass.services.async_remove(DOMAIN, svc)
             _LOGGER.debug("已移除服务")

@@ -612,7 +612,7 @@ class LiCarSwitch(CoordinatorEntity, SwitchEntity):
             _job_key = ("sentinelModeSetting"
                         if self._control_type == "__SENTRY__"
                         else "remote_charge_control")
-            attrs.update(job_channel_readonly_attrs(_job_key))
+            attrs.update(job_channel_readonly_attrs(_job_key, self._api))
         if self._last_result is not None:
             attrs["last_command_result"] = self._last_result
         return attrs
@@ -655,7 +655,7 @@ class LiCarSwitch(CoordinatorEntity, SwitchEntity):
             #     否则服务端会把用户已设的预约清空。
             from .m01_state import is_m_series
 
-            if is_m_series(getattr(self, "_ability", None)):
+            if not self._api.mesh_enabled and is_m_series(getattr(self, "_ability", None)):
                 return self._api.set_charge_appointment(level != 0)
 
             # ★ 预约充电开关：
@@ -689,7 +689,7 @@ class LiCarSwitch(CoordinatorEntity, SwitchEntity):
             #   X 系：无此端点，仍走 remote_charge_control（JOB → HTTP 必 2009）
             from .m01_state import is_m_series
 
-            if is_m_series(getattr(self, "_ability", None)):
+            if not self._api.mesh_enabled and is_m_series(getattr(self, "_ability", None)):
                 return self._api.set_charge_warm(level != 0)
 
             # ★ 电池保温（充电保温）—— **按车型分派**（2026-10-18）
@@ -706,7 +706,7 @@ class LiCarSwitch(CoordinatorEntity, SwitchEntity):
             #     HTTP 必 2009 —— 我们 2026-09 已实测）。
             from .m01_state import is_m_series
 
-            if is_m_series(getattr(self, "_ability", None)):
+            if not self._api.mesh_enabled and is_m_series(getattr(self, "_ability", None)):
                 return self._api.set_charge_warm(level != 0)
 
             # ★ 2026-09-24 新增：电池保温
