@@ -4,6 +4,32 @@
 
 ---
 
+## [1.8.0] — 2026-12-20
+
+> 新增**可选的 LiMesh 车控通道（实验性）**——由社区贡献者 `gao19970120` 实现（PR #157），
+> 为 8797 平台车型在传统控制方式无效时提供另一条路径。默认关闭，不影响现有控制方式与用户配置。
+
+### 新功能（实验性）
+
+- **LiMesh 车控通道**：在集成选项里把「车控方式」选为 `LiMesh` 即可启用。首次需填写「凭据」和 `key`
+  完成授权；之后使用当前 HA 登录会话自动完成 FAMILY → VSS → IoT2 → 证书授权。
+  - 纯 Python 实现完整 LiMesh 协议栈：SHS 密钥交换 + BoxStream 加密流 + NDN relay
+    （网关 `11026` 端口）+ SS4/P-256 ECDSA 车控签名，凭据本地 0600 权限存储。
+  - 命令结果回执兼容 `progress` / `done` 两种明确成功状态（`code=0 success=true`），
+    避免「已执行成功却显示结果未知」。
+  - 命令代际守卫 + 提交后不重放，失败时明确提示「结果未知，请核对车辆状态」。
+  - 作者已在 8797 平台车型实测座椅通风成功；**其他车型/命令未验证，请谨慎使用**。
+  - 新增 `lixiang_auto.probe_limesh_auth` 诊断服务（仅管理员可调用）。
+  - 新增 `docs/LIMESH.md` 配置说明。
+
+### 修复
+
+- **LiMesh 授权失败提示**：补齐 `strings.json` / `zh-Hans.json` 缺失的 `iot2_auth_failed`
+  翻译键（此前中文用户只能看到原始 key）；移除未使用的 `mesh_invalid` 死配置。
+- **依赖声明**：`PyNaCl==1.6.2` 改为 `pynacl>=1.6.2`（hassfest 不允许用 `==` 锁死 HA 自身依赖的版本）。
+- **CI 敏感扫描**：`validate.yml` 内置 `SENSITIVE_PATTERNS` 正则的 `\.` 改为 `\\.`
+  （原写法不是合法 JSON 转义，fork PR 无 secret 时 fallback 触发失败）。
+
 ## [1.7.3] — 2026-12-18
 
 > 修复 + 性能/健壮性优化（参照社区 fork `shinnaluo/ha-lixiang` 的改进，逐项在本仓库核对后落地）。
