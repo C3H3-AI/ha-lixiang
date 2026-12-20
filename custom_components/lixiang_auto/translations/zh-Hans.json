@@ -107,11 +107,36 @@
     "step": {
       "init": {
         "title": "Li Auto 选项",
-        "description": "调整轮询间隔（默认 60 秒，最小 30 秒）。间隔过小可能触发服务端风控。",
+        "description": "调整轮询间隔（默认 60 秒，最小 30 秒）。间隔过小可能触发服务端风控。选择 LiMesh 并提交时，首次需填写凭据和 key；提交后会自动完成授权并启用 LiMesh。重新授权时，先将车控方式切回“原有方式”并保存，再重新选择 LiMesh 提交。",
         "data": {
           "scan_interval": "轮询间隔（秒）",
-          "enable_control": "允许远程控制（关闭后所有车控实体变只读）"
+          "enable_control": "允许远程控制（关闭后所有车控实体变只读）",
+          "control_channel": "车控方式"
         }
+      },
+      "official_auth": {
+        "title": "LiMesh 授权",
+        "description": "授权状态：{status}。",
+        "data": {
+          "credential": "凭据",
+          "app_key": "key"
+        }
+      }
+    },
+    "error": {
+      "mesh_invalid": "授权文件缺失、已过期或与车辆不匹配，请检查后重试。",
+      "iot2_credential": "凭据无效。",
+      "iot2_app_key": "key 无效。"
+    },
+    "abort": {
+      "iot2_storage": "无法读写本地授权配置，请检查 HA 存储。"
+    }
+  },
+  "selector": {
+    "control_channel": {
+      "options": {
+        "default": "原有方式",
+        "limesh": "LiMesh"
       }
     }
   },

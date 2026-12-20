@@ -205,7 +205,7 @@ class LiCarChargingModeSelect(CoordinatorEntity, SelectEntity):
             "end_time": self._vss(self._END_KEY),
         }
         # ★ 2026-09-28：走 JOB 通道 → 标注只读原因
-        attrs.update(job_channel_readonly_attrs("remote_charge_control"))
+        attrs.update(job_channel_readonly_attrs("remote_charge_control", self._api))
         if self._last_result is not None:
             attrs["last_command_result"] = self._last_result
         return attrs

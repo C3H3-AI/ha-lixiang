@@ -624,7 +624,7 @@ JOB_CHANNEL_NOTICE = "该命令走理想 App 的 LiNdn（JOB）通道，当前�
 JOB_CHANNEL_REASON_ATTR = "只读原因"
 
 
-def job_channel_readonly_attrs(command_key: str) -> dict:
+def job_channel_readonly_attrs(command_key: str, api=None) -> dict:
     """★ 2026-09-28：给走 JOB 通道的实体生成「只读标注」属性。
 
     背景：充电相关的 6 个实体在 HA 里是【可写平台】（number/select/switch/time），
@@ -635,7 +635,7 @@ def job_channel_readonly_attrs(command_key: str) -> dict:
 
     非 JOB 通道的命令返回 {}（不污染属性）。
     """
-    if not _is_job_channel_command(command_key):
+    if getattr(api, "mesh_enabled", False) or not _is_job_channel_command(command_key):
         return {}
     return {JOB_CHANNEL_REASON_ATTR: JOB_CHANNEL_NOTICE}
 
@@ -1688,6 +1688,8 @@ class LiApiClient:
                     break
         except Exception:  # noqa: BLE001
             pass
+        if self.mesh_enabled:
+            return {**out, "error": "LiMesh 已启用，跳过 HTTP 车控探测"}
         for key, note in (("__PROBE_NOT_EXIST__", "不存在的键（安全）"),
                           ("remote_veh_search", "M 系官方：获取车辆位置")):
             try:
@@ -2549,6 +2551,41 @@ class LiApiClient:
     #  其中 65 条走 send-command，另有 3 条同步 API。参见文件头注释。
     # ══════════════════════════════════════════════════════════════════
 
+    _mesh = None
+    _mesh_entry = None
+    _mesh_closed = False
+
+    def configure_mesh(self, control, entry):
+        self._mesh = control
+        self._mesh_entry = entry
+
+    def disable_mesh_session(self):
+        self._mesh_closed = True
+
+    @property
+    def mesh_enabled(self):
+        return (self._mesh_entry is not None
+                and self._mesh_entry.options.get("control_channel") == "limesh")
+
+    def _mesh_command(self, key, data, poll, timeout, ticket):
+        from .limesh.client import ControlError
+
+        options = self._mesh_entry.options
+
+        def check():
+            self._guard.assert_current(ticket)
+            if (self._mesh_closed or not self.mesh_enabled
+                    or not self._mesh_entry.options.get("enable_control", True)
+                    or self._mesh_entry.options != options
+                    or self._mesh.vin != self._vin):
+                raise ControlError("车控配置已变更或禁用，未发送")
+
+        try:
+            return self._mesh.execute(key, data, poll, timeout, check)
+        except ControlError as err:
+            raise LiCommandError(str(err), result_code=err.code,
+                                 push_state=PUSH_STATE_FAILED if err.code is not None else None) from None
+
     def send_vehicle_command(
         self, command_key: str,
         command_data: dict | None = None,
@@ -2584,6 +2621,8 @@ class LiApiClient:
                       if getattr(self, "_guard", None) is not None else None)
         if _svc_ticket is not None:
             self._guard.assert_current(_svc_ticket)
+        if self.mesh_enabled:
+            return self._mesh_command(command_key, command_data, poll, timeout, _svc_ticket)
         body = {
             "vin": self._vin,
             "commandKey": command_key,
@@ -3080,6 +3119,9 @@ class LiApiClient:
         #   之后无论走哪条通道，最终下发前都要 assert_current ——
         #   中间隔着异步等待（唤醒/轮询），正是账号/token 最可能变的窗口。
         _ticket = self._guard.snapshot()
+        if self.mesh_enabled:
+            return self._mesh_command(command_key, command_data, poll, timeout, _ticket)
+
         if self._use_send_command_channel():
             return self._send_command_via_rvc(command_key, command_data,
                                               poll=poll, timeout=timeout)

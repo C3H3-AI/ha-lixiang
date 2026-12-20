@@ -344,6 +344,18 @@ delete_task:
       selector:
         text:
 
+probe_limesh_auth:
+  name: 检测 LiMesh 授权（不发送车控）
+  description: 使用当前集成会话检查端口授权和 FAMILY 身份。不会自动登录、签发证书或发送车辆命令。仅管理员可执行。
+  fields:
+    entry_id:
+      name: 理想汽车配置条目
+      description: 只有一个已加载的车辆条目时可留空。
+      required: false
+      selector:
+        config_entry:
+          integration: lixiang_auto
+
 probe_send_command:
   name: 探测 M 系车控通道（不会动到车）
   description: >-
