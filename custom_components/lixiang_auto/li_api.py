@@ -598,8 +598,12 @@ _JOB_CHANNEL_COMMANDS = frozenset({
     # ---- 未实测但有同样特征（destParams 走 metaJob）----
     "MoveOffAdd",                     # 按时出发
     "MoveOffModify",
-    "ReserveFridgeData",              # 冰箱预约
-    "sceneModeCtrl",                  # 场景模式
+    "MoveOffOnTimeData",              # 按时出发（App 真实 cmdKey，destParams=metaJobService.MoveOffOnTimeData）
+    "ReserveFridgeData",              # 冰箱预约（metaJobService）
+    "sceneModeCtrl",                  # 场景模式（metaJobService）
+    "CarKeyAIStatusAndInteractiveOpen",   # AI 交互开关（metaJobService）
+    "CarKeyAIStatusAndInteractiveClose",
+    "mobAdControl",                   # 广告控制（metaJobService）
 })
 # ⚠️ 历史误判记录（2026-10-07 修正）：
 #   本表注释曾把 sentinelModeSetting 与 "remoteVehSvm" 列为「HTTP 实测能用」
@@ -2580,8 +2584,13 @@ class LiApiClient:
                     or self._mesh.vin != self._vin):
                 raise ControlError("车控配置已变更或禁用，未发送")
 
+        from .limesh.relay import DEST_PARAMS
+
         try:
-            return self._mesh.execute(key, data, poll, timeout, check)
+            return self._mesh.execute(
+                key, data, poll, timeout, check,
+                dest_params=DEST_PARAMS.get(key),
+            )
         except ControlError as err:
             raise LiCommandError(str(err), result_code=err.code,
                                  push_state=PUSH_STATE_FAILED if err.code is not None else None) from None

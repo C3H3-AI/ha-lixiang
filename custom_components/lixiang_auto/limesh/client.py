@@ -83,7 +83,7 @@ class MeshControl:
         self.vin = vin
         self.lock = Lock()
 
-    def execute(self, key, data, poll, timeout, check):
+    def execute(self, key, data, poll, timeout, check, dest_params=None):
         deadline = time.monotonic() + timeout
         submitted = False
         if not self.lock.acquire(timeout=timeout):
@@ -97,7 +97,7 @@ class MeshControl:
             token = vss_token(auth, self.vin, min(10, remaining(deadline)))
             with open_socket(deadline) as sock:
                 relay = Relay(sock, deadline)
-                pending = relay.sync(auth, self.vin, token)
+                pending = relay.sync(auth, self.vin, token, dest_params=dest_params)
                 job, update = create_job(auth, key, data, relay.src, relay.node)
                 check()
                 if (
