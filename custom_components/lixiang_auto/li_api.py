@@ -605,6 +605,12 @@ _JOB_CHANNEL_COMMANDS = frozenset({
     "MoveOffModify",
     "ReserveFridgeData",              # 冰箱预约
     "sceneModeCtrl",                  # 场景模式
+    # ---- 年卡 AI 开关（CarKeyAIStatusAndInteractive → metaJobService）----
+    #   App: XVehicleJobHelper.remoteVehAISwitch("remote_ai_open"/"remote_ai_close")
+    #   + commandDestParamsMap: CarKeyAIStatusAndInteractiveOpen/Close →
+    #     mob.metaJobService.CarKeyAIStatusAndInteractive
+    "remote_ai_open",
+    "remote_ai_close",
 })
 # ⚠️ 历史误判记录（2026-10-07 修正）：
 #   本表注释曾把 sentinelModeSetting 与 "remoteVehSvm" 列为「HTTP 实测能用」
@@ -2606,8 +2612,15 @@ class LiApiClient:
 
     @property
     def mesh_enabled(self):
-        return (self._mesh_entry is not None
-                and self._mesh_entry.options.get("control_channel") == "limesh")
+        if self._mesh_entry is None or self._mesh_entry.options.get("control_channel") != "limesh":
+            return False
+        # ★ M 系（理想 ONE）不走 LiMesh：它有专属 cmdKey 映射（_M01_CMDKEY_MAP）
+        #   与 send-command 权威通道；若 M 系也开 limesh，会绕过 M 系判据
+        #   （switch 的 M 系专属端点分派要求 not mesh_enabled）。
+        from .m01_state import is_m_series
+        if is_m_series(getattr(self, "_ability", None)):
+            return False
+        return True
 
     def _mesh_command(self, key, data, poll, timeout, ticket):
         from .limesh.client import ControlError
@@ -3025,7 +3038,7 @@ class LiApiClient:
           集成本来就在拉这个接口（只读数据正常 ⇒ 已验证可用），
           且这些字段 X 系响应里【不存在】⇒ 不会误判。
         """
-        data = self._last_rts
+        data = getattr(self, "_last_rts", None)
         if isinstance(data, dict):
             for key in self._M01_ONLY_FIELDS:
                 if key in data:
@@ -3166,12 +3179,16 @@ class LiApiClient:
         #   - 其余（空调/座椅/车窗/锁车/后备箱…）→ HTTP cmd/send
         # 开 LiMesh 后不能把所有命令塞进 LiMesh（实测 AC/锁车返回 2001，
         # 而 App 对 XHttpControlFactory 的 12 类 ControlType 走的是 HTTP）。
-        if self.mesh_enabled and _is_job_channel_command(command_key):
-            return self._mesh_command(command_key, command_data, poll, timeout, _ticket)
-
+        # ★ M 系（理想 ONE）先于 LiMesh：M 系有自己的 cmdKey 映射
+        #   （_M01_CMDKEY_MAP，含 sentinelModeSetting→"55.0" 等）与权威
+        #   send-command 通道；即使 control_channel=limesh 也不能让
+        #   M 系的 JOB 类命令绕过 send-command 去走 X 系的 LiMesh 通道。
         if self._use_send_command_channel():
             return self._send_command_via_rvc(command_key, command_data,
                                               poll=poll, timeout=timeout)
+
+        if self.mesh_enabled and _is_job_channel_command(command_key):
+            return self._mesh_command(command_key, command_data, poll, timeout, _ticket)
 
         if wake:
             try:

@@ -395,8 +395,12 @@ class TestFanEntityCreationForM01:
 
     def test_fan_has_m01_fallback(self):
         src = self._fan_src()
-        assert 'getattr(ability, "platform", "")' in src, (
+        # 统一判据：is_m_series()（platform=='1' 或 unityModel M0*），
+        # 不在 fan.py 里另写一份 platform 比较（避免两套判据不一致）。
+        assert "is_m_series(" in src, (
             "fan.py 缺 M 系兜底 ⇒ ONE 上座椅实体全被跳过")
+        assert 'getattr(ability, "platform", "")' not in src, (
+            "fan.py 不应自己判 platform，统一用 m01_state.is_m_series")
         assert 'seat_heat_vent_' in src, (
             "M 系兜底应改用响应字段判定（官方能力表无这些 tag）")
 

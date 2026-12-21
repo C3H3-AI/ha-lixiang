@@ -255,8 +255,16 @@ class LiM01ChargeButton(CoordinatorEntity, ButtonEntity):
 
     @property
     def extra_state_attributes(self) -> dict:
+        from .li_api import _is_job_channel_command
+
+        if self._api.mesh_enabled and _is_job_channel_command(self._command_key):
+            channel = "LiMesh"
+        elif self._api._use_send_command_channel():
+            channel = "send-command（M 系权威车控通道，非 cmd/send）"
+        else:
+            channel = "HTTP cmd/send"
         attrs: dict = {
-            "通道": "LiMesh" if self._api.mesh_enabled else "send-command（M 系权威车控通道，非 cmd/send）",
+            "通道": channel,
             "cmdKey": self._command_key,
         }
         if self._last_result is not None:

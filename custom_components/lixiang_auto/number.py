@@ -120,7 +120,9 @@ async def async_setup_entry(
     #   （会被 li_api 静态判定为 JOB 通道并给出明确不支持文案，
     #     比抛一个含义不明的 100035 好）。
     _ability = _d.get("ability")
-    _is_m = str(getattr(_ability, "platform", "")) == "1"
+    from .m01_state import is_m_series
+
+    _is_m = is_m_series(_ability)
     _charge_sync = "set_charge_threshold" if _is_m else None
 
     async_add_entities([

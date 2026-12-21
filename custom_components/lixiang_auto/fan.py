@@ -212,7 +212,9 @@ async def async_setup_entry(
         #   于是 ability.has(tag) 恒 False ⇒ 座椅实体全被跳过。
         #   M 系的 real-time-state 直接给了 seatStatus.{fl,fr,rl,rr}SeatHeatVent
         #   ⇒ 改成用【响应字段是否存在】判定，更可靠。
-        _is_m = str(getattr(ability, "platform", "")) == "1"
+        from .m01_state import is_m_series
+
+        _is_m = is_m_series(ability)
         if _is_m:
             _corner = {
                 "seat_fl_heat": "fl", "seat_fl_vent": "fl",
