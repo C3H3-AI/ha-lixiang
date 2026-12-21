@@ -4,6 +4,23 @@
 
 ---
 
+## [1.8.4] — 2026-12-21
+
+### 修复
+
+- **主 Bearer 续期后同步 `_app_token`**（PR #167）：`refresh_token` 免密续期只更新了
+  `_main_bearer`，而 `X-CHJ-TOKEN` 用的是 `_app_token` —— 续期后仍发旧 token，
+  可能触发「账号登录已过期」。现在续期后同步更新。
+- **车辆拒绝原因改用独立字段传递**（PR #167/#168）：服务端 `msg` 不再拼进
+  `str(ControlError)`（保持错误文本干净，符合既有安全断言），改由 `ControlError.detail`
+  / `LiCommandError.detail` 传递，展示层（哨兵/拍照/充电上限）再拼成
+  「车辆返回 {code}：{原因}，未重发」；`label_command_error` 重建错误时也保留 `detail`。
+- **M 系判据兜底**（PR #167）：`li_api._ability` 改为在 try 外挂载（`get_ability` 失败也置
+  `None`）；`mesh_enabled` 增加 `_use_send_command_channel()` 兜底（能力表缺失时仍能识别 M 系）。
+- 删除 `get_realtime_state` 中一行不可达 `return`。
+
+---
+
 ## [1.8.3] — 2026-12-21
 
 ### 修复
