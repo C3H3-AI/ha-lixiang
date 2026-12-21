@@ -3161,7 +3161,12 @@ class LiApiClient:
         #   之后无论走哪条通道，最终下发前都要 assert_current ——
         #   中间隔着异步等待（唤醒/轮询），正是账号/token 最可能变的窗口。
         _ticket = self._guard.snapshot()
-        if self.mesh_enabled:
+        # App 实际分流（XHttpControlFactory vs LXLiMeshControlDelegate）：
+        #   - JOB 类（哨兵/拍照/充电/冰箱/场景…，destParams 走 metaJobService）→ LiMesh
+        #   - 其余（空调/座椅/车窗/锁车/后备箱…）→ HTTP cmd/send
+        # 开 LiMesh 后不能把所有命令塞进 LiMesh（实测 AC/锁车返回 2001，
+        # 而 App 对 XHttpControlFactory 的 12 类 ControlType 走的是 HTTP）。
+        if self.mesh_enabled and _is_job_channel_command(command_key):
             return self._mesh_command(command_key, command_data, poll, timeout, _ticket)
 
         if self._use_send_command_channel():
