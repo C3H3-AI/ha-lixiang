@@ -691,11 +691,14 @@ class LiCommandError(LiApiError):
     """车控命令执行失败 (含服务端 resultCode / pushState)."""
 
     def __init__(self, message: str, *, request_id: str = "",
-                 result_code: int | None = None, push_state: int | None = None) -> None:
+                 result_code: int | None = None, push_state: int | None = None,
+                 detail: str = "") -> None:
         super().__init__(message)
         self.request_id = request_id
         self.result_code = result_code
         self.push_state = push_state
+        # 车辆返回的原因（如「车辆已启动，不支持远程拍照」）——不进入 str()
+        self.detail = detail
 
 
 def label_command_error(label: str, err: BaseException) -> BaseException:
@@ -1593,7 +1596,6 @@ class LiApiClient:
         #   不依赖取不到的 modelId / platform。
         self._last_rts = (r or {}).get("data") or {}
         return self._last_rts
-        return (r or {}).get("data") or {}
 
     def probe_send_command(self) -> dict:
         """★ 2026-10-19：M 系车控通道探测（**不会动到车**）。
@@ -1837,6 +1839,9 @@ class LiApiClient:
             return False
         self._cli = cli
         self._main_bearer = access
+        # ★ X-CHJ-Token 用的是 _app_token（见 _login 的 2026-10-17 注释）：
+        #   续期后不同步会继续拿旧 token → 服务端 240225 账号登录已过期
+        self._app_token = access
         # ★ 同上：token 重新获取 ⇒ 推进代际
         if getattr(self, "_guard", None) is not None:
             self._guard.bump_token()
@@ -2620,6 +2625,13 @@ class LiApiClient:
         from .m01_state import is_m_series
         if is_m_series(getattr(self, "_ability", None)):
             return False
+        # 兜底：能力表缺失时，若 real-time-state 已表明是 M 系（独有字段），
+        # 同样不走 LiMesh。
+        try:
+            if self._use_send_command_channel():
+                return False
+        except Exception:  # noqa: BLE001
+            pass
         return True
 
     def _mesh_command(self, key, data, poll, timeout, ticket):
@@ -2639,7 +2651,8 @@ class LiApiClient:
             return self._mesh.execute(key, data, poll, timeout, check)
         except ControlError as err:
             raise LiCommandError(str(err), result_code=err.code,
-                                 push_state=PUSH_STATE_FAILED if err.code is not None else None) from None
+                                 push_state=PUSH_STATE_FAILED if err.code is not None else None,
+                                 detail=getattr(err, "detail", "")) from None
 
     def send_vehicle_command(
         self, command_key: str,

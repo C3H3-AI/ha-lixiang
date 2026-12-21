@@ -110,6 +110,8 @@ def test_result_filters():
     with pytest.raises(client.ControlError) as err:
         client.result([event("id", "done", {"code": 2001, "msg": "private"})], "id")
     assert err.value.code == 2001 and "private" not in str(err.value)
+    # 车辆原因放在 detail 属性（不进 str）；展示层可选用
+    assert err.value.detail == "private"
 
 
 def test_frames():

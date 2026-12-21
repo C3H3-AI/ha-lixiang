@@ -214,13 +214,10 @@ async def _apply(entity, key, target):
         code = getattr(exc, "result_code", None)
         entity._last_result = {"status": "failed"}
         if isinstance(code, int):
-            text = str(exc)
-            detail = ""
-            if isinstance(text, str) and "：" in text:
-                detail = text.split("：", 1)[1].strip()
-            if detail:
+            detail = getattr(exc, "detail", "") or ""
+            if isinstance(detail, str) and detail.strip():
                 raise HomeAssistantError(
-                    f"车辆返回 {code}：{detail}，未重发"
+                    f"车辆返回 {code}：{detail.strip()}，未重发"
                 ) from None
             raise HomeAssistantError(f"车辆返回 {code}，未重发") from None
         from .limesh.auth import REAUTH
