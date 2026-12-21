@@ -89,6 +89,14 @@ async def set_limit(entity, target):
         code = getattr(exc, "result_code", None)
         entity._last_result = {"status": "failed", "resultCode": code}
         if isinstance(code, int):
+            text = str(exc)
+            detail = ""
+            if isinstance(text, str) and "：" in text:
+                detail = text.split("：", 1)[1].strip()
+            if detail:
+                raise HomeAssistantError(
+                    f"充电上限设置失败，车辆返回 {code}：{detail}，未重发"
+                ) from None
             raise HomeAssistantError(
                 f"充电上限设置失败，车辆返回 {code}，未重发"
             ) from None
