@@ -400,6 +400,12 @@ def resolve_requirement(spec, features: dict, ability) -> tuple[bool, str]:
         if ability is None or not getattr(ability, "available", False):
             return True, req + "(无能力表,保守保留)"
         try:
+            # ★ 统一判据：platform == "1" 就是 M 系 → 用 m01_state.is_m_series
+            #   （platform=="1" 或 unityModel M0* 兜底），不在 features 里
+            #   另写一套 platform 字符串比较。
+            if str(arg) == "1":
+                from .m01_state import is_m_series
+                return is_m_series(ability), req
             return str(getattr(ability, "platform", "")) == str(arg), req
         except Exception:  # noqa: BLE001
             return True, req + "(异常,保守保留)"

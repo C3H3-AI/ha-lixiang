@@ -2606,8 +2606,15 @@ class LiApiClient:
 
     @property
     def mesh_enabled(self):
-        return (self._mesh_entry is not None
-                and self._mesh_entry.options.get("control_channel") == "limesh")
+        if self._mesh_entry is None or self._mesh_entry.options.get("control_channel") != "limesh":
+            return False
+        # ★ M 系（理想 ONE）不走 LiMesh：它有专属 cmdKey 映射（_M01_CMDKEY_MAP）
+        #   与 send-command 权威通道；若 M 系也开 limesh，会绕过 M 系判据
+        #   （switch 的 M 系专属端点分派要求 not mesh_enabled）。
+        from .m01_state import is_m_series
+        if is_m_series(getattr(self, "_ability", None)):
+            return False
+        return True
 
     def _mesh_command(self, key, data, poll, timeout, ticket):
         from .limesh.client import ControlError
