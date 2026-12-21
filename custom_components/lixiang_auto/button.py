@@ -93,6 +93,19 @@ M_SERIES_CHARGE_BUTTONS = (
     ("charge_stop", "停止充电", "mdi:stop-circle", "remote_charging_stop"),
 )
 
+# ★ X 系（L / i / X 系，含 L6）：开始 / 停止充电 —— 启用 LiMesh 后可用
+#   权威来源（App JS bundle，2026-09-26 提取；见
+#   lixiang-reverse/docs/充电控制完整破解_20260926.md §2.4 + 充电控制_权威状态_20260928.md）：
+#     cmdKey = remote_charge_control
+#     cmdData = { controlType: "0", statusControlRequest: 1(开始) / 0(停止) }
+#     destParams = mob.metaJobService.remoteChargingControl（→ LiMesh charging 路由）
+#   X 系不启用 LiMesh 时该命令走 HTTP 必返 2009（已实测）→ 这两个按钮只在
+#   mesh_enabled 时创建（M 系有各自 send-command 的按钮，不走这里）。
+X_SERIES_CHARGE_BUTTONS = (
+    ("charge_start", "开始充电", "mdi:play-circle", "1"),
+    ("charge_stop", "停止充电", "mdi:stop-circle", "0"),
+)
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -125,8 +138,16 @@ async def async_setup_entry(
                 LiM01ChargeButton(coordinator, li_api, device_info, vin, *spec)
                 for spec in M_SERIES_CHARGE_BUTTONS
             ])
+        elif getattr(li_api, "mesh_enabled", False):
+            # ★ X 系：启用 LiMesh 后，开始/停止充电走 remote_charge_control
+            #   （controlType=0 / statusControlRequest 1|0 → charging 路由）；
+            #   未启用 LiMesh 时 HTTP 必返 2009，不建实体。
+            async_add_entities([
+                LiXChargeButton(coordinator, li_api, device_info, vin, *spec)
+                for spec in X_SERIES_CHARGE_BUTTONS
+            ])
     except Exception as _err:  # noqa: BLE001
-        _LOGGER.debug("M 系充电按钮判定失败（忽略）: %s", _err)
+        _LOGGER.debug("充电按钮判定失败（忽略）: %s", _err)
 
 
 class LiCarButton(CoordinatorEntity, ButtonEntity):
@@ -200,6 +221,22 @@ class LiCarButton(CoordinatorEntity, ButtonEntity):
             from .li_api import label_command_error as _label
             raise _label(getattr(self, "_attr_name", None) or self._cmd_key, err) from err
         await self.coordinator.async_request_refresh()
+
+
+class LiXChargeButton(LiCarButton):
+    """X 系（L / i / X 系）启用 LiMesh 后的开始 / 停止充电按钮。
+
+    cmdKey = remote_charge_control；cmdData = {controlType: "0",
+    statusControlRequest: 1(开始)/0(停止)}；destParams 走
+    mob.metaJobService.remoteChargingControl（LiMesh charging 路由）。
+    """
+
+    def __init__(self, coordinator, li_api, device_info, vin: str,
+                 key: str, name: str, icon: str, request: str) -> None:
+        super().__init__(coordinator, li_api, device_info, vin, key, name, icon,
+                         "remote_charge_control",
+                         {"controlType": "0", "statusControlRequest": request},
+                         True)
 
 
 class LiM01ChargeButton(CoordinatorEntity, ButtonEntity):

@@ -438,3 +438,24 @@ def test_mobile_routes(route, source, dest):
     )
     assert r.src.endswith("." + source)
     assert r.dst.endswith(".metaJobService." + dest)
+
+
+def test_charge_start_stop_route():
+    # X 系开始/停止充电：remote_charge_control + controlType=0 + statusControlRequest
+    # → 与上限/保温/预约同走 charging 路由（destParams 为 remoteChargingControl）。
+    assert client.extra_route(
+        "remote_charge_control",
+        {"controlType": "0", "statusControlRequest": "1"},
+    ) == "charging"
+    assert client.extra_route(
+        "remote_charge_control",
+        {"controlType": "0", "statusControlRequest": "0"},
+    ) == "charging"
+    # 没有 statusControlRequest 时不算启停（保持原样）
+    assert client.extra_route(
+        "remote_charge_control", {"controlType": "0"}) is None
+    # 已限定的 charging 路由类型保持不变
+    assert client.is_limit(
+        "remote_charge_control",
+        {"controlType": "1", "chargingLimit": "90"},
+    ) is True
