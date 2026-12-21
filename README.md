@@ -5,7 +5,7 @@
 [![Validate](https://github.com/C3H3-AI/ha-lixiang/actions/workflows/validate.yml/badge.svg)](https://github.com/C3H3-AI/ha-lixiang/actions/workflows/validate.yml)
 [![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/version-1.6.0-green.svg)
+![Version](https://img.shields.io/badge/version-1.8.4-green.svg)
 
 理想汽车全系车型（L6 / L7 / L8 / L9 / MEGA / i 系列 / 理想 ONE）均已验证可用。
 
@@ -29,6 +29,7 @@
 - [项目状态](#项目状态)
 - [开发](#开发)
 - [更新日志](#更新日志)
+- [赞助](#赞助)
 - [许可](#许可)
 
 ---
@@ -370,6 +371,8 @@ logger:
 调用 `lixiang_auto.dump_ability` 与 `lixiang_auto.dump_realtime_state`，
 把返回结果连同问题描述一起提交 Issue，可大幅加快定位。
 
+也欢迎加入 QQ 群交流：**1094493886**
+
 ---
 
 ## 已知限制
@@ -446,6 +449,16 @@ CI 会在每次推送时扫描，命中即失败。
 ## 更新日志
 
 详见 [CHANGELOG.md](CHANGELOG.md)。
+
+---
+
+## 赞助
+
+如果这个集成帮到了你，欢迎请我喝杯咖啡 ☕
+
+| 微信支付 | 支付宝 |
+|:--------:|:------:|
+| ![微信](sponsor/wechat.jpg) | ![支付宝](sponsor/alipay.jpg) |
 
 ---
 
