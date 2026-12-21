@@ -727,15 +727,23 @@ def label_command_error(label: str, err: BaseException) -> BaseException:
         return err
     msg = f"{label}：{err}"
     if isinstance(err, LiCommandError):
+        detail = getattr(err, "detail", "")
         try:
             return type(err)(msg, request_id=err.request_id,
                              result_code=err.result_code,
-                             push_state=err.push_state)
+                             push_state=err.push_state,
+                             detail=detail)
         except Exception:  # noqa: BLE001
             # 子类构造签名不同 → 退化为基类，但仍保留关键字段
-            return LiCommandError(msg, request_id=err.request_id,
-                                  result_code=err.result_code,
-                                  push_state=err.push_state)
+            try:
+                return LiCommandError(msg, request_id=err.request_id,
+                                      result_code=err.result_code,
+                                      push_state=err.push_state,
+                                      detail=detail)
+            except TypeError:
+                return LiCommandError(msg, request_id=err.request_id,
+                                      result_code=err.result_code,
+                                      push_state=err.push_state)
     return err
 
 
