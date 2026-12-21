@@ -599,7 +599,18 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
         mesh_path = private_path(hass, entry)
         gateway = Gateway(li_api, mesh_path, vin or "")
-        li_api.configure_mesh(MeshControl(mesh_path, vin or "", gateway), entry)
+        def _refresh_main_bearer() -> str:
+            # 主 Bearer 过期 → refresh_token 免密续期，失败再密码重登。
+            # _travel_bearer(force_login=True) 会先试 _refresh_main_bearer()，
+            # 失败则 _login()（并更新 _main_bearer）。
+            return li_api._travel_bearer(True) or ""
+
+        li_api.configure_mesh(
+            MeshControl(mesh_path, vin or "", gateway,
+                        token_getter=lambda: li_api._main_bearer,
+                        refresh_main=_refresh_main_bearer),
+            entry,
+        )
         entry.async_on_unload(li_api.disable_mesh_session)
 
     coordinator = LiCarCoordinator(hass, client, li_api=li_api, entry=entry)
