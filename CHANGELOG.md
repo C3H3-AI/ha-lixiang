@@ -4,6 +4,40 @@
 
 ---
 
+## [1.8.2] — 2026-12-21
+
+> 补齐 LiMesh 移动端设置（充电上限、预约充电、电池保温、哨兵模式、远程拍照等），
+> 修复 LiMesh 在 L6 / 老平台与长连通道上的多处兼容问题，并统一 M 系车型判据。
+
+### 新功能
+
+- **LiMesh 移动端设置**（PR #161，社区贡献者 `gao19970120`）：充电上限、预约充电开关、
+  预约开始/结束时间、充电模式、电池保温、哨兵模式、远程拍照均可通过 LiMesh 控制；
+  新增前备箱极性处理、按车辆动态查询 GNS 网关、设置请求排队（最多 3 条）。
+- **`remote_ai_open` / `remote_ai_close`** 等年卡 AI 开关归入 JOB 通道命令表。
+
+### 修复
+
+- **各 scope token 按 `expires_in` 动态刷新**（PR #160）：不再固定缓存 780 秒，
+  避免 MMS 等短有效期令牌过期后持续 HTTP 500。
+- **LiMesh 路由通道兼容**（PR #162）：
+  - 兼容 cnhz2n01 网关返回的 `_jobList_` 历史（不再要求必须以 `["SYNC"]` 结尾）；
+  - 跳过 keepalive `ping` 消息（等待回执超过 20 秒不再被 `ValueError` 打断）；
+  - 哨兵确认同时接受 `sentinelSwitch` 的 `1` 与 `2`（激活态），不再误报 unconfirmed；
+  - `control_channel=limesh` 时仅 JOB 类命令走 LiMesh，其余命令（空调、座椅、车窗、锁车、
+    后备箱等）仍走 HTTP `cmd/send`——与 App 前台行为一致（此前 AC/锁车发 LiMesh 返回 2001）；
+  - M 系优先于 LiMesh，不走 LiMesh。
+- **移除路由通道 8 秒回执截断**（PR #163）：充电/哨兵按调用方超时（40 秒）等待完整回执，
+  拍照 120 秒；提交后仍不自动重发。
+- **统一 M 系判据**（PR #164）：`fan.py` / `number.py` / `features.py` 等统一使用
+  `m01_state.is_m_series(ability)`（`platform=="1"` 或 `unityModel` 以 `M0` 开头）；
+  `li_api._ability` 挂载、`mesh_enabled` 对 M 系门控；button 的「通道」属性按实际通道显示。
+- **LiMesh 授权过期**（PR #165）：`vss_token` 改用当前主 Bearer，不再使用授权时保存的快照；
+  授权失效时自动刷新（`refresh_token` 续期，失败则密码重登）后重试一次。
+  README / `docs/LIMESH.md` 同步更新分流与授权刷新说明。
+
+---
+
 ## [1.8.0] — 2026-12-20
 
 > 新增**可选的 LiMesh 车控通道（实验性）**——由社区贡献者 `gao19970120` 实现（PR #157），
