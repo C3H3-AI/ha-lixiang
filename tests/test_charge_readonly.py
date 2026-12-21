@@ -198,6 +198,7 @@ class _GuardedApi:
 
     def __init__(self, li_api):
         self._li_api = li_api
+        self.mesh_enabled = False
         self.calls: list[tuple[str, dict]] = []
 
     def send_command(self, key, data=None, **kw):

@@ -9,9 +9,9 @@
 命令（全部来自 App 反编译 XHttp*Control.getParams）:
   尾门    remoteVehPlgControl  {"plgPosi":"100"} / {"plgPosi":"0"}
   车窗    remoteVehWdwControl  四窗位置 99 / 0
-  ★ 前备箱 fTkC                {"lockSw":"0"}(开) / {"lockSw":"1"}(关)
-                              ★★ 2026-10-14 车主实测：命令与状态**两者都反了**，
-                                 已双双反转（详见下方 LiCarFrunkCover 的说明）
+  ★ 前备箱 fTkC                LiMesh: {"lockSw":"1"}(开) / {"lockSw":"0"}(关)
+                              旧 HTTP 路径: {"lockSw":"0"}(开) / {"lockSw":"1"}(关)
+                              （两条路径方向不同，详见下方 LiCarFrunkCover）
   ★ 左滑门 remoteVehPlgControl  {"lSlidingDoor":"100"}(开) / {"lSlidingDoor":"0"}(关)
   ★ 右滑门 remoteVehPlgControl  {"rSlidingDoor":"100"}(开) / {"rSlidingDoor":"0"}(关)
 
@@ -45,6 +45,7 @@ from .const import CONF_VIN, DOMAIN, LOGGER_NAME
 from .entity_helper import route_id_of_vin
 from .gate import require_control
 from .device import build_device_info
+from .frunk_polarity import frunk_is_closed, frunk_lock_sw
 
 _LOGGER = logging.getLogger(LOGGER_NAME)
 
@@ -218,7 +219,10 @@ async def async_setup_entry(
         _LOGGER.debug("VSS 兜底判定前备箱=%s", frunk_ok)
 
     if frunk_ok:
-        entities.append(LiCarFrunkCover(coordinator, li_api, device_info, vin))
+        entities.append(LiCarFrunkCover(
+            coordinator, li_api, device_info, vin,
+            hmi_platform=hpcm.hmi_platform,
+        ))
         _LOGGER.info("前备箱: 支持，已创建实体（判定源=%s）",
                      "Hpcm" if frunk_decided else "VSS")
     else:
@@ -520,9 +524,15 @@ class LiCarFrunkCover(CoordinatorEntity, CoverEntity):
     ★ cmdKey 特殊：`fTkC`（不是 remoteVehXxx）
     ★ 状态：Vehicle.Body.DoorLockStatus.FrontTrunkDoor（锁状态）
            真正的开关状态信号 L6 没有 → 用乐观更新兜底
-    ★★ 2026-10-14 车主实车实测：状态与命令**都反了**，已双双反转：
-         · 状态 1 = 上锁/关、0 = 解锁/开
-         · 命令 打开 = lockSw "0"、关闭 = lockSw "1"
+    极性取决于当前控制路径和车辆 hmi_platform，不能把旧 HTTP 路径的
+    2026-10-14 实测直接套到 LiMesh：
+      · LiMesh（hmi_platform == "1"）：
+          状态按官方 RN isFrontTrunkOpen(value, hmiPlatform)：value > 0 为开，
+          0 为关；
+          命令按 XVehicleJobHelper：打开 lockSw="1"、关闭 lockSw="0"。
+      · 旧 HTTP 路径（未选 LiMesh）：
+          保留 2026-10-14 实车验证的方向：打开 lockSw="0"、关闭 lockSw="1"，
+          状态 1=关、0=开。
     """
 
     _attr_has_entity_name = True
@@ -533,9 +543,13 @@ class LiCarFrunkCover(CoordinatorEntity, CoverEntity):
         CoverEntityFeature.OPEN | CoverEntityFeature.CLOSE
     )
 
-    def __init__(self, coordinator, li_api, device_info, vin: str) -> None:
+    def __init__(
+        self, coordinator, li_api, device_info, vin: str, *,
+        hmi_platform: str = "",
+    ) -> None:
         super().__init__(coordinator)
         self._api = li_api
+        self._hmi_platform = str(hmi_platform or "")
         self._rid = route_id_of_vin(vin)
         self._attr_unique_id = f"{DOMAIN}_{self._rid}_cover_frunk"
         self._attr_device_info = device_info
@@ -550,16 +564,8 @@ class LiCarFrunkCover(CoordinatorEntity, CoverEntity):
 
         vss = (self.coordinator.data or {}).get("vss") or {}
         v = _sig_num(vss, _FRUNK_STATE_KEY)
-        # ★★ 2026-10-14 车主实测（实车）：该路径 1 = 上锁（=箱盖关），0 = 解锁（=箱盖开）。
-        #   与「1=开」相反的旧判定已废弃；非 0/1 的取值一律视为未知，不乱猜。
-        if v is None:
-            vss_closed: bool | None = None
-        elif v == 1:
-            vss_closed = True
-        elif v == 0:
-            vss_closed = False
-        else:
-            vss_closed = None
+        # 状态语义按 hmi_platform 区分，见 frunk_polarity.frunk_is_closed。
+        vss_closed = frunk_is_closed(v, self._hmi_platform)
 
         if self._optimistic_closed is not None:
             if _t.monotonic() < self._optimistic_until:
@@ -576,11 +582,17 @@ class LiCarFrunkCover(CoordinatorEntity, CoverEntity):
         #   （该路径是「前备箱锁」而非「箱盖位置」，语义上不如门开关直接）
         vss = (self.coordinator.data or {}).get("vss") or {}
         raw = _sig_num(vss, _FRUNK_STATE_KEY)
+        mesh = bool(getattr(self._api, "mesh_enabled", False))
         attrs: dict = {
             "cmd_key": CMD_FRUNK,
-            "原始锁定值": raw,          # 1 → 「已上锁/关」；0 → 「已解锁/开」（2026-10-14 车主实测）
+            "原始锁定值": raw,
             "本实体的状态依据": "DoorLockStatus.FrontTrunkDoor（锁状态，非箱盖位置）",
-            "命令方向": "打开=lockSw:0 / 关闭=lockSw:1（2026-10-14 车主实车实测）",
+            "hmi_platform": self._hmi_platform,
+            "命令方向": (
+                "打开=lockSw:1 / 关闭=lockSw:0（LiMesh）"
+                if mesh
+                else "打开=lockSw:0 / 关闭=lockSw:1（旧 HTTP 路径）"
+            ),
         }
         if self._last_result is not None:
             attrs["last_command_result"] = self._last_result
@@ -588,15 +600,20 @@ class LiCarFrunkCover(CoordinatorEntity, CoverEntity):
 
     @require_control
     async def async_open_cover(self, **kwargs: Any) -> None:
-        # ★★ 2026-10-14 车主实测（实车）：打开 = lockSw "0"
-        #   先前按反编译命令表写成 "1"（LXVehicleControlTypeOpenFrontTrunk），
-        #   但实车方向相反 —— 反编译表与真实语义有出入时以实车为准。
-        await self._send({"lockSw": "0"}, closed=False)
+        # LiMesh 的 XVehicleJobHelper.remoteVehFrontTrunkControl：打开 = "1"。
+        # 旧 HTTP XHttpFrunkControl：打开 = "0"（2026-10-14 实车路径）。
+        lock_sw = frunk_lock_sw(
+            mesh_enabled=self._api.mesh_enabled, opening=True
+        )
+        await self._send({"lockSw": lock_sw}, closed=False)
 
     @require_control
     async def async_close_cover(self, **kwargs: Any) -> None:
-        # ★★ 2026-10-14 车主实测（实车）：关闭 = lockSw "1"
-        await self._send({"lockSw": "1"}, closed=True)
+        # LiMesh：关闭 = "0"；旧 HTTP 路径：关闭 = "1"。
+        lock_sw = frunk_lock_sw(
+            mesh_enabled=self._api.mesh_enabled, opening=False
+        )
+        await self._send({"lockSw": lock_sw}, closed=True)
 
     async def _send(self, cmd_data: dict, *, closed: bool) -> None:
         try:

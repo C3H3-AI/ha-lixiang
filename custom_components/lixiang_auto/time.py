@@ -172,6 +172,12 @@ class LiCarTime(CoordinatorEntity, TimeEntity):
         """设置时间（连同当前模式一起下发，因为 App 是把它们打包发的）."""
         hhmm = f"{value.hour:02d}:{value.minute:02d}"
 
+        if getattr(self._api, "mesh_enabled", False):
+            from .mesh_settings import apply_setting
+
+            await apply_setting(self, self._state_key, hhmm)
+            return
+
         # 读当前：开始时间、结束时间、模式
         start = self._vss_raw("scheduled_charge_start") or "23:00"
         end = self._vss_raw("scheduled_charge_end") or "08:00"

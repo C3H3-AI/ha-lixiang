@@ -216,6 +216,12 @@ class LiCarChargingModeSelect(CoordinatorEntity, SelectEntity):
             _LOGGER.warning("未知充电模式: %s", option)
             return
         mode = CHARGING_MODES[option]
+        if getattr(self._api, "mesh_enabled", False):
+            from .mesh_settings import apply_setting
+
+            await apply_setting(self, "charge_order_mode", str(mode))
+            return
+
         start = self._vss(self._START_KEY) or "23:00"
         end = self._vss(self._END_KEY) or "08:00"
 

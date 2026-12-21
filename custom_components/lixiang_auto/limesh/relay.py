@@ -38,6 +38,17 @@ def frame(value):
     return bytes(prefix) + bytes([n]) + payload
 
 
+def check_charge_history(history):
+    """Check only the sync boundary and data prefix. Relays can append metadata."""
+    if not isinstance(history, list) or history[-1:] != ["SYNC"]:
+        raise ValueError("Incomplete charging sync")
+    for row in history[:-1]:
+        if not (isinstance(row, list) and len(row) >= 4
+                and isinstance(row[0], list) and len(row[0]) == 2
+                and isinstance(row[0][0], str)):
+            raise ValueError("Invalid charging history")
+
+
 class Relay:
     def __init__(self, sock, deadline):
         self.sock = sock
@@ -132,13 +143,25 @@ class Relay:
         mid = self.message("req", None)
         return self.receive("res", mid)[8]
 
-    def sync(self, auth, vin, token):
+    def sync(self, auth, vin, token, *, charge_limit=False, route=None):
         self.connect(auth)
         terminal = auth.get("terminal") or "watch"
         self.src = (
             f"{terminal}.{vin}.{terminal}.{auth['account_id']}.vehCtrlService.vehCtrlJobList"
         )
         self.dst = f"clo.{terminal}.{vin}.{terminal}.vehCtrlService.vehCtrlJobList"
+        if charge_limit or route == "charging":
+            if terminal != "mob":
+                raise ValueError("Unsupported charging terminal")
+            # The spelling is part of the mobile protocol.
+            self.src = f"mob.{vin}.mob.{auth['account_id']}.ChargingSerivce.vehCtlJobList"
+            self.dst = f"clo.mob.{vin}.mob.metaJobService.remoteChargingControl"
+        elif route:
+            if terminal != "mob" or route not in ("mobileVehSvm", "sentinelModeSetting"):
+                raise ValueError("Unsupported mobile job")
+            service = "jobService" if route == "mobileVehSvm" else "metaJobService"
+            self.src = f"mob.{vin}.mob.{auth['account_id']}.{service}.{route}"
+            self.dst = f"clo.mob.{vin}.mob.metaJobService.{route}"
         self.send(
             {
                 "incomingFilterConfig": {"allow": [f"/^{terminal}.*/"]},
@@ -161,7 +184,11 @@ class Relay:
         self.message("res", peer[0], [{"id": self.node, "clock": {self.node: 0}}])
         self.message("res", self.receive("req")[0], ["SYNC"])
         pending = self.receive("req")[0]
-        if self.pull() != ["SYNC"]:
+        history = self.pull()
+        if charge_limit or route:
+            # History always predates this command. Do not process it as a result.
+            check_charge_history(history)
+        elif history != ["SYNC"]:
             raise ValueError
         return pending
 

@@ -22,28 +22,55 @@ class ControlError(Exception):
         self.code = code
 
 
+def is_limit(key, data):
+    return (key == "remote_charge_control" and isinstance(data, dict)
+            and data.get("controlType") == "1" and "chargingLimit" in data)
+
+
+def extra_route(key, data):
+    if not isinstance(data, dict):
+        return None
+    if key == "remote_charge_control":
+        if (data.get("controlType") == "2" and "batteryInsulation" in data
+                or data.get("controlType") == "3" and "OrderChargingSwitch" in data):
+            return "charging"
+    if key == "sentinelModeSetting" and "sentinelSwitch" in data:
+        return key
+    if key == "mobileVehSvm" and data.get("vehImage") == "veh_svm_image":
+        return key
+    return None
+
+
 def create_job(auth, key, data, source, node):
     now = int(time.time() * 1000)
     job = f"{key}_{now}{uuid.uuid4().hex[:2]}"
     params = dict(sorted((data or {}).items()))
-    payload = {"exp": now + 40000, "rnd": job, "csn": auth["csn"], "uid": auth["uid"]}
+    route = extra_route(key, data)
+    ttl = 120000 if route == "mobileVehSvm" else 40000
+    payload = {"exp": now + ttl, "rnd": job, "csn": auth["csn"], "uid": auth["uid"]}
     signed = {
         "cmdData": params,
         "cmdKey": key,
         "payload": dict(sorted(payload.items())),
     }
+    timing = {}
+    if is_limit(key, data) or route == "charging":
+        timing = {"timestamp": now, "expiresIn": 40}
+        signed = dict(sorted({**signed, **timing}.items()))
     raw = json.dumps(
         signed, ensure_ascii=False, separators=(",", ":"), allow_nan=False
     ).encode()
     signature = auth["key"].sign(raw, ec.ECDSA(hashes.SHA256()))
+    expiry = {"mobileVehSvm": 180000, "sentinelModeSetting": 70000}
     initial = {
         "cmdKey": key,
-        "expireAt": now + 30000,
+        "expireAt": now + expiry.get(route, 40000 if timing else 30000),
+        **timing,
         "cmdData": params,
         "sign": base64.b64encode(signature).decode(),
         "payload": payload,
     }
-    change = [job, ["create", job, initial, now + 40000, 40000, False]]
+    change = [job, ["create", job, initial, now + ttl, ttl, False]]
     return job, [["_jobList_", change], now, source, node]
 
 
@@ -86,6 +113,9 @@ class MeshControl:
     def execute(self, key, data, poll, timeout, check):
         deadline = time.monotonic() + timeout
         submitted = False
+        charging = is_limit(key, data)
+        route = extra_route(key, data)
+        stage = "授权检查"
         if not self.lock.acquire(timeout=timeout):
             raise ControlError("LiMesh 等待前一条命令超时，未发送")
         try:
@@ -94,10 +124,19 @@ class MeshControl:
                 raise AuthorizationError(REAUTH)
             identity = self.path.stat()
             auth = load_credentials(self.path, self.vin)
+            stage = "端口授权"
             token = vss_token(auth, self.vin, min(10, remaining(deadline)))
+            stage = "网关连接"
             with open_socket(deadline) as sock:
                 relay = Relay(sock, deadline)
-                pending = relay.sync(auth, self.vin, token)
+                stage = "通道同步"
+                if charging:
+                    pending = relay.sync(auth, self.vin, token, charge_limit=True)
+                elif route:
+                    pending = relay.sync(auth, self.vin, token, route=route)
+                else:
+                    pending = relay.sync(auth, self.vin, token)
+                stage = "任务准备"
                 job, update = create_job(auth, key, data, relay.src, relay.node)
                 check()
                 if (
@@ -110,6 +149,9 @@ class MeshControl:
                 response = {"requestId": job, "operationId": job, "cmdKey": key}
                 if not poll:
                     return {**response, "msg": "已发送，未确认执行结果"}
+                if charging or route in ("charging", "sentinelModeSetting"):
+                    # Bound the acknowledgement wait. VSS confirms the actual change.
+                    relay.deadline = min(deadline, time.monotonic() + 8)
                 while True:
                     remaining(deadline)
                     if result(relay.pull(), job):
@@ -126,7 +168,15 @@ class MeshControl:
         except ControlError:
             raise
         except Exception as err:
-            _LOGGER.warning("LiMesh 执行失败: %s: %s", type(err).__name__, err)
+            if route and submitted:
+                return {"ok": False, "status": "unconfirmed"}
+            if charging and submitted:
+                _LOGGER.warning("充电上限回执未确认 (%s)，只回读车辆状态", type(err).__name__)
+                return {"ok": False, "status": "unconfirmed"}
+            if charging:
+                _LOGGER.warning("充电上限%s失败，未发送 (%s)", stage, type(err).__name__)
+                raise ControlError(f"充电上限{stage}失败，未发送") from None
+            _LOGGER.warning("LiMesh 执行失败: %s", type(err).__name__)
             if submitted:
                 raise ControlError(
                     "LiMesh 执行结果未知，请核对车辆状态，未自动重试"

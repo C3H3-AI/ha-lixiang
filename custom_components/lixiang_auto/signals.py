@@ -723,9 +723,9 @@ SIGNALS: dict[str, SignalSpec] = {
         #
         #   全 App 唯一的前备箱状态路径是：
         #     Vehicle.Body.DoorLockStatus.FrontTrunkDoor（smali 出现 1 次，desc=「前备箱锁」）
-        #   它属 DoorLockStatus 分支，实测编码与 DoorSwitchStatus 一致：
-        #   0=上锁/关（车门正常锁着 MainDoor=0）, 1=解锁/开（FrontTrunkDoor 实测为 1）。
-        #   2026-09-30 修正：lockSw 实际 "1"=开, "0"=关（用户实测方向反了）。
+        #   它属 DoorLockStatus 分支，但原始值的方向不能一概而论：
+        #   官方 JS isFrontTrunkOpen(value, hmiPlatform) 在 hmiPlatform=="1"
+        #   时以 value>0 为开；实际转换统一放在 frunk_polarity.py。
         #
         #   ⚠️ 该路径已由 lock_front_trunk 声明 —— 同一路径不能声明两次
         #      （tests/test_signals.py::test_paths_unique 会失败，且会重复轮询）。

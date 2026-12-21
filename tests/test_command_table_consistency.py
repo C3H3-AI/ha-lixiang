@@ -89,9 +89,10 @@ OFFICIAL_CMD_KEYS = {
 #: 集成**有意**与官方表不同的地方（每条必须写理由）
 _ACCEPTED_DIFFERENCES: dict[tuple[str, str], str] = {
     ("fTkC", "lockSw"): (
-        "★ 2026-10-14 车主**实车**实测：官方配置表快照把『开前备箱』记为 lockSw=1，"
-        "但实车方向相反 —— 集成的『打开』必须发 lockSw=0（发 1 反而关闭）。"
-        "命令方向以实车为准；快照保留官方原始记录作为 provenance，不改写。"
+        "★ 旧 HTTP XHttpFrunkControl 路径（2026-10-14 实车）的『打开』"
+        "必须发 lockSw=0、关闭=1，方向与配置表快照相反。"
+        "LiMesh 的 XVehicleJobHelper 仍按官方表：打开=1、关闭=0（2026-12-21 确认）。"
+        "集成按当前通道选择极性；快照保留官方原始记录作为 provenance，不改写。"
         "回归测试见 tests/test_frunk_polarity.py。"
     ),
     ("remoteVehACSmartControl", "acCtrlType"): (
