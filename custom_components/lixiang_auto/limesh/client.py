@@ -111,11 +111,16 @@ def result(updates, job):
 
 
 class MeshControl:
-    def __init__(self, path, vin, gateway=None):
+    def __init__(self, path, vin, gateway=None, token_getter=None, refresh_main=None):
         self.gateway = gateway
         self.path = path
         self.vin = vin
         self.lock = Lock()
+        # 动态 token 来源：vss_token 用当前的主 Bearer，而不是授权时保存的
+        # 快照（主 Bearer 会过期 → id.lixiang.com 返回 login_required）。
+        self._token_getter = token_getter
+        # 主 Bearer 过期时的强制刷新回调（refresh_token / 密码重登）。
+        self._refresh_main = refresh_main
 
     @contextmanager
     def _channel(self, deadline, auth, token, charging, route, check):
@@ -166,8 +171,30 @@ class MeshControl:
                 raise AuthorizationError(REAUTH)
             identity = self.path.stat()
             auth = load_credentials(self.path, self.vin)
+
+            def _live_auth(a):
+                if self._token_getter is None:
+                    return a
+                try:
+                    live = self._token_getter()
+                except Exception:
+                    return a
+                return {**a, "token": live} if isinstance(live, str) and live else a
+
+            auth = _live_auth(auth)
             stage = "端口授权"
-            token = vss_token(auth, self.vin, min(10, remaining(deadline)))
+            try:
+                token = vss_token(auth, self.vin, min(10, remaining(deadline)))
+            except AuthorizationError:
+                # 主 Bearer 过期 → 强制刷新（refresh_token / 重登）后再试一次
+                if self._refresh_main is None:
+                    raise
+                try:
+                    self._refresh_main()
+                except Exception:
+                    raise AuthorizationError(REAUTH) from None
+                auth = _live_auth(auth)
+                token = vss_token(auth, self.vin, min(10, remaining(deadline)))
             stage = "网关连接"
             with self._channel(deadline, auth, token, charging, route, check) as (relay, pending):
                 stage = "任务准备"
