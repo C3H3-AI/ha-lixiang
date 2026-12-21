@@ -38,10 +38,17 @@ def frame(value):
 
 
 def check_charge_history(history):
-    """Check only the sync boundary and data prefix. Relays can append metadata."""
-    if not isinstance(history, list) or history[-1:] != ["SYNC"]:
+    """Accept the Scuttlebutt history that gates a sync.
+
+    Some relays end it with a bare ``["SYNC"]`` sentinel; others (e.g. the
+    cnhz2n01 gateway) return a plain list of job-list update rows
+    (``_jobList_``) whose last element is a ``create`` row.  Both prove the
+    handshake completed; reject only empty/unexpected payloads.
+    """
+    if not isinstance(history, list) or not history:
         raise ValueError("Incomplete charging sync")
-    for row in history[:-1]:
+    rows = history[:-1] if history[-1:] == ["SYNC"] else history
+    for row in rows:
         if not (isinstance(row, list) and len(row) >= 4
                 and isinstance(row[0], list) and len(row[0]) == 2
                 and isinstance(row[0][0], str)):
@@ -122,6 +129,10 @@ class Relay:
     def receive(self, kind, request=None):
         while True:
             msg = self.recv()
+            # Keepalive pings are short (``["id", null, "ping", "", "", "", null]``)
+            # and carry no src/dst/local.  Skip them instead of failing the wait.
+            if isinstance(msg, list) and len(msg) >= 3 and msg[2] == "ping":
+                continue
             if (
                 not isinstance(msg, list)
                 or len(msg) < 8

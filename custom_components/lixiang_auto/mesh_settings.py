@@ -234,6 +234,14 @@ async def _apply(entity, key, target):
                     observed = None
                 if key == PHOTO:
                     matched = bool(state[key] and observed and observed != state[key])
+                elif key == "sentry_switch":
+                    # VSS reports {"sentinelSwitch": 2} once armed; "1" is only the
+                    # requested value.  Both mean "open" for the switch.
+                    matched = (
+                        str(observed) in ("1", "2")
+                        if target == "1"
+                        else observed == target
+                    )
                 else:
                     matched = observed == target
                 if matched:
