@@ -70,6 +70,11 @@ AUD_SERVICE_CARD = "26FehzsHlrllCSaqI9bFYG"
 SCOPE_VSS = "vss:get-batch"
 SCOPE_CARD = "login offline_access"
 
+# 缺少有效期时按实测最短的 MMS / LCP BFF 有效期估算。
+_DEFAULT_SCOPE_TOKEN_TTL_SECONDS = 300
+_SCOPE_TOKEN_CACHE_RATIO = 0.9
+_MAX_EXPIRES_IN_DIGITS = 10
+
 # ---------- 车控双 token (2026-09-22 实测打通) ----------
 # cmd/send 需要【两个】token, 缺一不可:
 #   Authorization: Bearer <MESH>   认证     (aud=1j0vgTqagJUHuT6nLmbTGx, ~15min)
@@ -1253,11 +1258,12 @@ class LiApiClient:
             _LOGGER.debug("换token成功 grant参数: scope=%s aud=%s keys=%s",
                           params.get("scope", "?"), params.get("audience", "?"),
                           sorted(params.keys()))
-        # 各 scope 的有效期不同。从请求发出时计时，预留 10% 用于提前刷新。
-        # 服务端未给出有效秒数时只供本次请求使用，不猜测缓存时间。
+        # 显式返回 0 时不缓存。仅在缺失或格式异常时使用默认值。
         raw = params.get("expires_in", "")
-        lifetime = int(raw) if raw.isascii() and raw.isdecimal() and len(raw) <= 10 else 0
-        return tok, started + lifetime * 0.9
+        lifetime = _DEFAULT_SCOPE_TOKEN_TTL_SECONDS
+        if raw.isascii() and raw.isdecimal() and len(raw) <= _MAX_EXPIRES_IN_DIGITS:
+            lifetime = int(raw)
+        return tok, started + lifetime * _SCOPE_TOKEN_CACHE_RATIO
 
     def _get_scoped(self, name: str, scope: str, audience: str) -> str:
         """scope token 缓存获取 (按 expires_in 提前刷新，仅会话失效时重登一次)."""

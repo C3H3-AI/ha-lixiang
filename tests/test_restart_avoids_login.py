@@ -62,11 +62,19 @@ def _top(name):
 
 def _method(name, extra=None):
     src = LI_API.read_text(encoding="utf-8")
-    for node in ast.walk(ast.parse(src)):
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == "LiApiClient":
             for sub in node.body:
                 if isinstance(sub, ast.FunctionDef) and sub.name == name:
                     ns = _ns()
+                    if name == "_do_exchange":
+                        for stmt in tree.body:
+                            if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name):
+                                key = stmt.targets[0].id
+                                if key in {"_DEFAULT_SCOPE_TOKEN_TTL_SECONDS", "_SCOPE_TOKEN_CACHE_RATIO",
+                                           "_MAX_EXPIRES_IN_DIGITS"}:
+                                    ns[key] = ast.literal_eval(stmt.value)
                     ns.update(extra or {})
                     exec(compile(ast.Module(body=[sub], type_ignores=[]),
                                  f"<{name}>", "exec"), ns)
@@ -229,12 +237,17 @@ class TestScopedExpiry:
         assert client._tokens["300"][1] == 1810
         assert client._get_scoped("900", "expires_in=900", "AUD") == "tok2"
 
-    def test_invalid_lifetime_does_not_cache_or_relogin(self):
+    def test_missing_or_invalid_lifetime_uses_fallback(self):
+        client, clock = self._client()
+        for scope in ("", "expires_in=-1", "expires_in=bad", "expires_in=1.2",
+                      "expires_in=99999999999"):
+            client._get_scoped(scope, scope, "AUD")
+            assert client._tokens[scope][1] == clock.now + 270
+
+    def test_explicit_zero_disables_caching(self):
         client, _ = self._client()
-        for i, scope in enumerate(("", "expires_in=0", "expires_in=-1",
-                                   "expires_in=bad", "expires_in=1.2"), 1):
-            assert client._get_scoped("mms", scope, "AUD") == f"tok{i}"
-            assert "mms" not in client._tokens
+        client._get_scoped("mms", "expires_in=0", "AUD")
+        assert "mms" not in client._tokens
 
 
 class TestExchangeErrorHint:
