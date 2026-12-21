@@ -408,10 +408,15 @@ logger:
 | OTA 相关 | 无数据（服务端按账号拦截）| 无数据 |
 | 行程自定义查询 | 不可用 | 该车型无行程服务 |
 | 按时出发 | 只读 | 只读 |
-| 长连接（LiNdn）| ✅ 已打通（LiMesh 实验性，JOB 类命令）| 不需要 |
+| 长连接（LiNdn / NDN 长连接）| 未打通 | 不需要 |
 
 对状态可读但控制不可用的功能，集成会在实体属性中标注原因，
 点击时给出明确提示，不会静默失败。
+
+> **LiMesh 不是 LiNdn 长连接**：LiMesh 是独立的 ND/TCP 11026 命令通道（Scuttlebutt 协议，
+> 走 `mob.metaJobService` / `mob.vehJobService` 下发 job、等待回执），#157 起实现、#161–#166 完善；
+> 上面说的「长连接（LiNdn）」指 App 的 NDN 长连接（含 VSS 实时订阅推送 `RVSSMap.subscribe`），
+> 目前仍未打通——「启用 LiMesh 后可用」的功能走的是 LiMesh，不是 LiNdn。
 
 ---
 
