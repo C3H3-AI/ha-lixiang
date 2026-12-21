@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 from threading import Lock
 import time
 import uuid
@@ -11,6 +12,8 @@ from cryptography.hazmat.primitives.asymmetric import ec
 
 from .auth import AuthorizationError, REAUTH, load_credentials, vss_token
 from .relay import Relay, open_socket, remaining
+
+_LOGGER = logging.getLogger(__name__)
 
 
 class ControlError(Exception):
@@ -122,7 +125,8 @@ class MeshControl:
             raise ControlError(REAUTH) from None
         except ControlError:
             raise
-        except Exception:
+        except Exception as err:
+            _LOGGER.warning("LiMesh 执行失败: %s: %s", type(err).__name__, err)
             if submitted:
                 raise ControlError(
                     "LiMesh 执行结果未知，请核对车辆状态，未自动重试"
