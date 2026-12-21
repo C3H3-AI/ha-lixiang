@@ -10,6 +10,7 @@ import sys
 import time
 import types
 from unittest.mock import MagicMock
+import urllib.parse
 
 from cryptography import x509
 from cryptography.hazmat.primitives import serialization, hashes
@@ -230,3 +231,36 @@ def test_routing_and_readonly(api_module, key):
     if baseline:
         with pytest.raises(m.LiChannelNotSupported):
             api.send_command_raw(key, data)
+
+
+@pytest.mark.parametrize("status", [200, 302])
+def test_gns_read_only_transport(api_module, monkeypatch, status):
+    api = api_module.LiApiClient.__new__(api_module.LiApiClient)
+    api._vin = "A" * 17
+    api._key_id = api._xdev = api._app_token = api._main_bearer = "fixture"
+    api._hac = bytes(32)
+    api.configure_mesh(None, types.SimpleNamespace(options={"control_channel": "limesh"}))
+    transport = MagicMock()
+    conn = transport.return_value
+    reply = conn.getresponse.return_value
+    reply.status = status
+    reply.read.return_value = b'{"code":0}'
+    monkeypatch.setattr(api_module._http_client, "HTTPSConnection", transport)
+    if status == 200:
+        assert api.get_vehicle_gns(api._vin, 4) == {"code": 0}
+    else:
+        with pytest.raises(ValueError, match="GNS unavailable"):
+            api.get_vehicle_gns(api._vin, 4)
+    assert transport.call_args.args[0] == "api-app.lixiang.com"
+    conn.request.assert_called_once()
+    token = importlib.import_module("mesh_fixture.const").GNS_APP_TOKEN
+    assert conn.request.call_args.args == (
+        "GET",
+        f"/icn-gns/gns/app/service/vin/{api._vin}?"
+        + urllib.parse.urlencode({"token": token}),
+    )
+    conn.close.assert_called_once_with()
+    api.disable_mesh_session()
+    with pytest.raises(ValueError):
+        api.get_vehicle_gns(api._vin, 4)
+    transport.assert_called_once()

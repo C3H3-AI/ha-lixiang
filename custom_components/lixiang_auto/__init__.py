@@ -595,8 +595,11 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if li_api is not None:
         from .limesh.auth import private_path
         from .limesh.client import MeshControl
+        from .limesh.gns import Gateway
 
-        li_api.configure_mesh(MeshControl(private_path(hass, entry), vin or ""), entry)
+        mesh_path = private_path(hass, entry)
+        gateway = Gateway(li_api, mesh_path, vin or "")
+        li_api.configure_mesh(MeshControl(mesh_path, vin or "", gateway), entry)
         entry.async_on_unload(li_api.disable_mesh_session)
 
     coordinator = LiCarCoordinator(hass, client, li_api=li_api, entry=entry)
@@ -607,10 +610,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     if li_api is not None:
         mesh_active = li_api.mesh_enabled
 
+        async def _start_discovery():
+            if li_api.mesh_enabled and not li_api._mesh_closed:
+                hass.async_create_task(_refresh_gateway())
+
+        async def _refresh_gateway():
+            await hass.async_add_executor_job(gateway.refresh)
+
+        if mesh_active:
+            await _start_discovery()
+
         async def _channel_changed(_hass, _entry):
             nonlocal mesh_active
             if mesh_active != li_api.mesh_enabled:
                 mesh_active = li_api.mesh_enabled
+                if mesh_active:
+                    await _start_discovery()
                 coordinator.async_update_listeners()
 
         entry.async_on_unload(entry.add_update_listener(_channel_changed))
@@ -1637,6 +1652,10 @@ async def async_remove_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
     from .iot2_settings import settings_store
 
     await settings_store(hass, entry).async_remove()
+    from .limesh.auth import private_path
+
+    cache = private_path(hass, entry).with_suffix(".gns.json")
+    await hass.async_add_executor_job(cache.unlink, True)
 
 
 async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:

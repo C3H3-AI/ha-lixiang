@@ -9,6 +9,7 @@ from urllib.parse import parse_qsl, urlsplit
 import requests
 
 from .const import DOMAIN
+from .limesh.gns import DEFAULT_GATEWAY
 from .pake_login import (
     APP_LOGIN_PARAMS,
     APP_VERSION,
@@ -21,7 +22,6 @@ SERVICE = "probe_limesh_auth"
 PORT_AUD = "3WNA2URKRZ6W11qQKo5YJj"
 FAMILY_AUD = "33AcCvpP7cria8lXhkgpJS"
 FAMILY_SCOPE = "offline_access get initiate cancel delete reject receive sign openid"
-GATEWAY = "li-mesh-gateway-cnbj2d01-a.chehejia.com"
 ERRORS = {
     "login_required",
     "access_denied",
@@ -139,7 +139,13 @@ def diagnose(api):
             )
             if report["port"] == "token_returned":
                 try:
-                    with socket.create_connection((GATEWAY, 11026), timeout=4):
+                    gateway = getattr(getattr(api, "_mesh", None), "gateway", None)
+                    endpoint = DEFAULT_GATEWAY
+                    if gateway is not None and api.mesh_enabled:
+                        endpoint = gateway.resolve(force=True)
+                        report["gns"] = gateway.source
+                    api._guard.assert_current(ticket)
+                    with socket.create_connection(endpoint, timeout=4):
                         report["gateway_tcp"] = "reachable"
                 except OSError:
                     report["gateway_tcp"] = "unreachable"

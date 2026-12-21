@@ -10,7 +10,6 @@ from nacl.bindings import crypto_secretbox_easy
 from .boxstream import BoxStreamReader, BoxStreamWriter
 from .shs import ShsClient, ZERO_NONCE
 
-HOST = "li-mesh-gateway-cnbj2d01-a.chehejia.com"
 SERVER_PUBLIC_KEY = bytes.fromhex(
     "bb3b185513026792a719ed7b4b63dc7868f46fbf537712e95d2e24db23fb79a4"
 )
@@ -193,5 +192,5 @@ class Relay:
         return pending
 
 
-def open_socket(deadline):
-    return socket.create_connection((HOST, 11026), timeout=min(10, remaining(deadline)))
+def open_socket(deadline, endpoint):
+    return socket.create_connection(endpoint, timeout=min(10, remaining(deadline)))

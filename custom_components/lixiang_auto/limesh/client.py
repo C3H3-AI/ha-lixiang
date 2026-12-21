@@ -1,6 +1,7 @@
 """Serialize commands per entry and never replay a submitted job."""
 
 import base64
+from contextlib import contextmanager
 import json
 import logging
 from threading import Lock
@@ -11,9 +12,14 @@ from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from .auth import AuthorizationError, REAUTH, load_credentials, vss_token
+from .gns import DEFAULT_GATEWAY
 from .relay import Relay, open_socket, remaining
 
 _LOGGER = logging.getLogger(__name__)
+
+
+class _SyncFailure(Exception):
+    """Connection established but channel synchronization failed."""
 
 
 class ControlError(Exception):
@@ -105,10 +111,46 @@ def result(updates, job):
 
 
 class MeshControl:
-    def __init__(self, path, vin):
+    def __init__(self, path, vin, gateway=None):
+        self.gateway = gateway
         self.path = path
         self.vin = vin
         self.lock = Lock()
+
+    @contextmanager
+    def _channel(self, deadline, auth, token, charging, route, check):
+        gateway = self.gateway
+        endpoint = gateway.resolve(timeout=min(5, remaining(deadline))) if gateway else DEFAULT_GATEWAY
+        for attempt in range(2):
+            check()
+            sock = None
+            try:
+                sock = open_socket(deadline, endpoint)
+                relay = Relay(sock, deadline)
+                if charging:
+                    pending = relay.sync(auth, self.vin, token, charge_limit=True)
+                elif route:
+                    pending = relay.sync(auth, self.vin, token, route=route)
+                else:
+                    pending = relay.sync(auth, self.vin, token)
+            except Exception as exc:
+                if sock is not None:
+                    sock.close()
+                if isinstance(exc, (ControlError, AuthorizationError)):
+                    raise
+                if not attempt and gateway is not None:
+                    check()
+                    updated = gateway.resolve(force=True, timeout=min(5, remaining(deadline)))
+                    if updated != endpoint:
+                        endpoint = updated
+                        continue
+                if sock is not None:
+                    raise _SyncFailure from None
+                raise
+            # Submission is outside the reconnect handler. Never replay a job.
+            with sock:
+                yield relay, pending
+            return
 
     def execute(self, key, data, poll, timeout, check):
         deadline = time.monotonic() + timeout
@@ -127,16 +169,9 @@ class MeshControl:
             stage = "端口授权"
             token = vss_token(auth, self.vin, min(10, remaining(deadline)))
             stage = "网关连接"
-            with open_socket(deadline) as sock:
-                relay = Relay(sock, deadline)
-                stage = "通道同步"
-                if charging:
-                    pending = relay.sync(auth, self.vin, token, charge_limit=True)
-                elif route:
-                    pending = relay.sync(auth, self.vin, token, route=route)
-                else:
-                    pending = relay.sync(auth, self.vin, token)
+            with self._channel(deadline, auth, token, charging, route, check) as (relay, pending):
                 stage = "任务准备"
+                remaining(deadline)
                 job, update = create_job(auth, key, data, relay.src, relay.node)
                 check()
                 if (
@@ -168,6 +203,8 @@ class MeshControl:
         except ControlError:
             raise
         except Exception as err:
+            if isinstance(err, _SyncFailure):
+                stage = "通道同步"
             if route and submitted:
                 return {"ok": False, "status": "unconfirmed"}
             if charging and submitted:

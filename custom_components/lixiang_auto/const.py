@@ -48,6 +48,9 @@ EP_PROFILE = "/aisp-account-api/v1-0/profile"         # 用户资料
 EP_WAKEUP = "/iot-connect-manager-service/v2/wakeup"          # 远程唤醒
 EP_KMS_JWT = "/bcs-kms-jwt/jwt/iot2/v1-0/"                    # KMS JWT（控制通道）
 EP_ICN_GNS = "/icn-gns/gns/app/service/vin/{vin}"            # 控制通道
+# Same static app-level query token as XNetApiConst.GET_GNS in App 8.28.3.
+# It is not a per-user credential; never print or persist it in cache/logs.
+GNS_APP_TOKEN = "cZ8oP1oM4xT1wS9i"
 
 # ---------- 签名常量 ----------
 # 11 参数分隔符 = '\n'（liblxnetwork.so 0xa1768 证实）

@@ -1339,7 +1339,21 @@ class LiApiClient:
             return self._signed_call_raw(method, path, body, bearer)
         return resp
 
-    def _signed_call_raw(self, method: str, path: str, body: str, bearer: str) -> dict:
+    def get_vehicle_gns(self, vin, timeout):
+        """Read the current vehicle's gateway without renewal or login fallback.
+
+        The App's GET_GNS request always carries its built-in app-level token,
+        so there is no user-configurable GNS token.
+        """
+        from .const import EP_ICN_GNS, GNS_APP_TOKEN
+
+        if self._mesh_closed or not self.mesh_enabled or self._vin != vin:
+            raise ValueError("LiMesh session changed")
+        path = EP_ICN_GNS.format(vin=urllib.parse.quote(vin, safe=""))
+        path += "?" + urllib.parse.urlencode({"token": GNS_APP_TOKEN})
+        return self._signed_call_raw("GET", path, "", self._main_bearer, gns_timeout=timeout)
+
+    def _signed_call_raw(self, method: str, path: str, body: str, bearer: str, *, gns_timeout=None) -> dict:
         ts = str(int(time.time() * 1000))
         nonce = str(uuid.uuid4())
         if body:
@@ -1364,6 +1378,22 @@ class LiApiClient:
             "Authorization": f"Bearer {bearer}",
             "User-Agent": f"m01/{SIGN_APP_VERSION} (iPad; iOS 16.7.12; Scale/2.00)",
         }
+        if gns_timeout is not None:
+            # Single GET, no redirects or login refresh. Keep the query out of logs.
+            conn = _http_client.HTTPSConnection(
+                urllib.parse.urlsplit(API_APP).hostname, timeout=gns_timeout, context=_ssl_ctx()
+            )
+            try:
+                conn.request("GET", path, headers=headers)
+                reply = conn.getresponse()
+                if reply.status != 200:
+                    raise ValueError("GNS unavailable")
+                raw = reply.read(262145)
+                if len(raw) > 262144:
+                    raise ValueError("GNS response too large")
+                return json.loads(raw)
+            finally:
+                conn.close()
         # ★ 2026-12-17：只读白名单（vss get-batch 等）走 keep-alive；
         #   连接层异常自动回退 urllib（最差回到原路径）。
         if _ka_allowed(method, path):
