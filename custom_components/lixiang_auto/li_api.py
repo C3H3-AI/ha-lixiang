@@ -539,7 +539,7 @@ def _is_unauthorized(err) -> bool:
     """业务调用返回 401（token 被服务端拒绝）→ 应失效缓存重取，而非重登。
 
     ★ 2026-10-08 真机实测：任务接口 401 连续 147 次（10:07→20:52，跨 10 小时）。
-    旧版 token 缓存 ttl=1800s 在正常情况下不会失效 → 每 60s 重试都复用同一个
+    token 缓存 ttl=1800s 在正常情况下不会失效 → 每 60s 重试都复用同一个
     被拒 token，必须等到 ttl 到期才重新换取，故障恢复被严重拖慢。
     """
     m = str(err)
@@ -1127,7 +1127,7 @@ class LiApiClient:
         last_err: LiApiError | None = None
         for idx, key in enumerate(order):
             try:
-                grant = self._do_exchange(cli, key, scope, audience)
+                tok = self._do_exchange(cli, key, scope, audience)
             except LiApiError as err:
                 last_err = err
                 # 仅 access_denied 才值得换 client 重试（网络错/参数错换也没用）
@@ -1142,7 +1142,7 @@ class LiApiClient:
                 self._exchange_client_win = key
                 _LOGGER.debug(
                     "换token胜出参数已记忆: aud=%s client=%s", audience, key)
-            return grant
+            return tok
         raise last_err if last_err else LiApiError(f"换 token 失败 ({scope})")
 
     def _do_exchange(self, cli, client_key: str,
@@ -1290,7 +1290,7 @@ class LiApiClient:
     # ---------- 车控双 token ----------
 
     def _get_mesh_token(self) -> str:
-        """MESH token: cmd/send 与 send-command 的 Authorization 头。
+        """MESH token: cmd/send 与 send-command 的 Authorization 头 (~15min)。
 
         ★★ 2026-10-19：M 系（理想ONE）必须用【官方完整五件套】scope 换取。
            用 3 项子集会被 SSO 直接拒（300 access_denied）——
@@ -3301,7 +3301,7 @@ class LiApiClient:
         """任务接口统一入口：完整五件套 token + App 实测头签名调用。
 
         ★ 401 自愈（2026-10-08 真机教训）：服务端临时拒绝 401 时，
-          旧版 token 缓存（ttl=1800s）不会自动失效 → 每 60s 重试都复用同一个
+          token 缓存（ttl=1800s）不会自动失效 → 每 60s 重试都复用同一个
           被拒 token，要等 ttl 到期才重取（真机实测 401 连续 147 次、
           跨 10 小时）。故遇 401 主动失效缓存并重取一次。
           仅失效 taskmaster 一项，**不触发 _login()** —— 避免 PR #11

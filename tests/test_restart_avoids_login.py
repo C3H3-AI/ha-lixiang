@@ -123,6 +123,7 @@ class TestGetScopedRelogin:
             "_is_scope_denied": _top("_is_scope_denied"),
             "_is_session_loss": _top("_is_session_loss"),
         })
+        c = cls()
         inst = _Scoped(errors)
         return inst, cls._get_scoped(inst, "vss", "scope", "AUD")
 
