@@ -672,12 +672,6 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             # ★ 2026-09-26：先拿车型能力表（读 APK 内置 JSON，与 App 一致）
             #   各平台用它决定"生成哪些实体"（如 L8/L9 的三排座椅）
             ability = await hass.async_add_executor_job(get_ability, li_api)
-            # ★ 把能力表挂到 li_api：供 _use_send_command_channel 的 is_m_series
-            #   兜底与 mesh_enabled 的 M 系门控使用（否则 li_api._ability 永远 None）。
-            try:
-                li_api._ability = ability
-            except Exception:  # noqa: BLE001
-                pass
             # ★ 预热名称表（在 executor 里，避免事件循环读文件告警）
             from .vehicle_ability import preload_names
             await hass.async_add_executor_job(preload_names)
@@ -742,6 +736,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
                 _LOGGER.debug("老平台通道判定失败（忽略）: %s", _err)
         except Exception as err:  # noqa: BLE001
             _LOGGER.warning("车型功能探测异常（忽略）: %s", err)
+        # ★ 把能力表挂到 li_api：供 _use_send_command_channel 的 is_m_series
+        #   兜底与 mesh_enabled 的 M 系门控使用（否则 li_api._ability 永远 None）。
+        #   放在 try 外：get_ability 失败时也要置为 None（一致，而不是"没设过"）。
+        try:
+            li_api._ability = ability
+        except Exception:  # noqa: BLE001
+            pass
 
     hass.data[DOMAIN][entry.entry_id] = {
         "coordinator": coordinator, "client": client, "li_api": li_api,

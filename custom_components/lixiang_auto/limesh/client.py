@@ -23,9 +23,12 @@ class _SyncFailure(Exception):
 
 
 class ControlError(Exception):
-    def __init__(self, message, code=None):
+    def __init__(self, message, code=None, detail=""):
         super().__init__(message)
         self.code = code
+        # 车辆返回的原因（如「车辆已启动，不支持远程拍照」）——不进入 str()，
+        # 由展示层决定怎么用（测试断言 str(err) 不含服务端 msg）。
+        self.detail = detail
 
 
 def is_limit(key, data):
@@ -105,12 +108,8 @@ def result(updates, job):
                             else None
                         )
                         msg = part.get("msg") or ""
-                        text = "LiMesh 车辆执行失败"
-                        if isinstance(msg, str) and msg.strip():
-                            # 车辆返回的原因（如「车辆已启动，不支持远程拍照」）
-                            # 比只有 code 有助于用户判断
-                            text = f"LiMesh 车辆执行失败：{msg.strip()}"
-                        raise ControlError(text, safe)
+                        detail = msg.strip() if isinstance(msg, str) else ""
+                        raise ControlError("LiMesh 车辆执行失败", safe, detail=detail)
                 if kind == "done":
                     raise ValueError
     return False
