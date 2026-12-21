@@ -40,6 +40,11 @@ def extra_route(key, data):
     if not isinstance(data, dict):
         return None
     if key == "remote_charge_control":
+        # controlType 0 = 启停充电（statusControlRequest：0=停止，非 0=开始）
+        # App 的 destParams = mob.metaJobService.remoteChargingControl，
+        # 与上限/保温/预约同走 charging 路由（ChargingSerivce.vehCtlJobList）。
+        if data.get("controlType") == "0" and "statusControlRequest" in data:
+            return "charging"
         if (data.get("controlType") == "2" and "batteryInsulation" in data
                 or data.get("controlType") == "3" and "OrderChargingSwitch" in data):
             return "charging"
