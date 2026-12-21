@@ -125,3 +125,19 @@ def test_admin_and_selection(probe, monkeypatch):
     hass.async_add_executor_job.assert_awaited_once_with(
         probe.diagnose, hass.data[probe.DOMAIN]["a"]["li_api"]
     )
+
+
+def test_probe_uses_discovery_without_leaking_address(probe, monkeypatch):
+    api = fixture_api()
+    api.mesh_enabled = True
+    gateway = MagicMock(source="gns")
+    gateway.resolve.return_value = ("fixture.chehejia.com", 12001)
+    api._mesh = SimpleNamespace(gateway=gateway)
+    monkeypatch.setattr(probe, "_grant", MagicMock(side_effect=["token_returned", "tokens_returned"]))
+    report = probe.diagnose(api)
+    assert report["gns"] == "gns"
+    assert "gns_token_configured" not in report
+    assert not report["command_sent"]
+    assert all(x not in str(report) for x in ("fixture", "private", "vehicle"))
+    gateway.resolve.assert_called_once_with(force=True)
+    probe.socket.create_connection.assert_called_once_with(("fixture.chehejia.com", 12001), timeout=4)

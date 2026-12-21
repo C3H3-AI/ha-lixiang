@@ -173,6 +173,12 @@ class LiCarButton(CoordinatorEntity, ButtonEntity):
         """
         import time as _t
 
+        if self._cmd_key == "mobileVehSvm" and getattr(self._api, "mesh_enabled", False):
+            from .mesh_settings import apply_setting
+
+            await apply_setting(self, "svm_filekey", None)
+            return
+
         cmd_data = dict(self._cmd_data)
         # 哨兵 / 拍照 需要时间戳（字段名 timestap，非 timestamp）
         if self._cmd_key in ("sentinelModeSetting", "mobileVehSvm"):

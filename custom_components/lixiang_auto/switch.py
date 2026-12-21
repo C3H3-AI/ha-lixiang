@@ -646,6 +646,12 @@ class LiCarSwitch(CoordinatorEntity, SwitchEntity):
           ⚠️ 历史错误：曾用 remote_charging_start/stop 作为 cmdKey
              （这两个不存在）→ 返回 2009。已于 2026-09-24 修正。
         """
+        if self._control_type in ("__SCHEDULED__", "__INSULATION__", "__SENTRY__") and getattr(self._api, "mesh_enabled", False):
+            from .mesh_settings import apply_setting
+
+            await apply_setting(self, self._state_key, str(int(level != 0)))
+            return
+
         if self._control_type == "__SCHEDULED__":
             # ★ 预约充电开关 —— **M 系分派**（理想ONE 专属，2026-10-18）
             #   权威依据：官方 M 系 NetApiConst.chargeAppointmentUpdate

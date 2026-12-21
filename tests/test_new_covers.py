@@ -16,6 +16,7 @@ import re
 from pathlib import Path
 
 import pytest
+from frunk_polarity import frunk_lock_sw
 
 _INTEG = Path(__file__).resolve().parent.parent / "custom_components" / "lixiang_auto"
 
@@ -33,21 +34,16 @@ class TestFrunkCommand:
         assert 'CMD_FRUNK = "fTkC"' in s, "前备箱 cmdKey 定义不对"
 
     def test_open_uses_lock_sw_0(self):
-        """★ 开前备箱：lockSw = "0"（App 源码）。"""
-        s = _src()
-        i = s.find("async def async_open_cover")
-        assert i > 0
-        # 在前备箱类里找
-        j = s.find("class LiCarFrunkCover")
-        assert j > 0
-        blk = s[j:s.find("class LiCarSlideDoorCover")]
-        assert '{"lockSw": "0"}' in blk, "开前备箱参数应为 lockSw=0"
+        """旧 HTTP 路径打开前备箱：lockSw = "0"（2026-10-14 实车）。"""
+        assert frunk_lock_sw(mesh_enabled=False, opening=True) == "0"
+        assert "frunk_lock_sw(" in _src(), "cover.py 应通过 frunk_lock_sw 按路径取 lockSw"
 
     def test_close_uses_lock_sw_1(self):
-        """★ 关前备箱：lockSw = "1"。"""
-        j = _src().find("class LiCarFrunkCover")
-        blk = _src()[j:_src().find("class LiCarSlideDoorCover")]
-        assert '{"lockSw": "1"}' in blk, "关前备箱参数应为 lockSw=1"
+        """旧 HTTP 路径关闭前备箱：lockSw = "1"（2026-10-14 实车）。"""
+        assert frunk_lock_sw(mesh_enabled=False, opening=False) == "1"
+        # LiMesh 的 XVehicleJobHelper 与旧 HTTP 路径相反（2026-12-21）
+        assert frunk_lock_sw(mesh_enabled=True, opening=True) == "1"
+        assert frunk_lock_sw(mesh_enabled=True, opening=False) == "0"
 
     def test_class_exists(self):
         assert "class LiCarFrunkCover" in _src()

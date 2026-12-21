@@ -8,7 +8,8 @@
 ★ 旧实现用 remote_ac_temp_adjust + {"temperature":..} 是错的（APK 枚举值），
   已修正为真实的 remoteVehACSmartControl + acCtrlTemp。
 
-⚠️ 充电上限（charge_limit）—— 可写平台，但命令【走 LiNdn 通道，当前不可用】：
+充电上限（charge_limit）启用 LiMesh 时按车型和 OTA 判断，回读车辆信号确认。
+以下限制适用于普通 HTTP cmd/send 通道：
   本节此前写「充电上限已移除，只作为 sensor 只读展示」，
   与实现不符 —— 下面 async_setup_entry 里它一直是一个
   【完整可写】的 LiCarNumber(cmd_key=CMD_CHARGE, ...)。
@@ -46,6 +47,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import CONF_VIN, DOMAIN, LOGGER_NAME
+from .charge_limit import set_limit
 from .gate import require_control
 from .entity_helper import route_id_of_vin
 from .device import build_device_info
@@ -148,7 +150,7 @@ async def async_setup_entry(
             minimum=CHARGE_MIN, maximum=CHARGE_MAX, step=CHARGE_STEP,
             unit=PERCENTAGE,
             device_class=None,
-            sync_setter=_charge_sync,
+            sync_setter=_charge_sync, ability=_ability,
         ),
     ])
 
@@ -191,7 +193,7 @@ class LiCarNumber(CoordinatorEntity, NumberEntity):
                  cmd_key: str, data_builder,
                  minimum: float, maximum: float, step: float,
                  unit: str | None, device_class,
-                 sync_setter: str | None = None) -> None:
+                 sync_setter: str | None = None, ability=None) -> None:
         super().__init__(coordinator)
         self._api = li_api
         self._state_key = state_key
@@ -200,6 +202,8 @@ class LiCarNumber(CoordinatorEntity, NumberEntity):
         # ★ 2026-10-12：若给出，则写入走 App 的同步 REST API（方法名），
         #   而不是 cmd/send。用于充电上限（charge-threshold-update）。
         self._sync_setter = sync_setter
+        self._ability = ability
+        self._limit_pending = False
         self._attr_name = name
         self._attr_icon = icon
         self._rid = route_id_of_vin(vin)
@@ -260,6 +264,19 @@ class LiCarNumber(CoordinatorEntity, NumberEntity):
         #   （HTTP 实测 2009）→ 实体被迫做成只读。第二轮逆向发现
         #   App 用的是 /vehicles/charge-threshold-update（同步，无需轮询），
         #   所以这里改成调用它。sync_setter 是 LiApi 上的方法名。
+        if self._state_key == "charge_limit" and getattr(self._api, "mesh_enabled", False):
+            from homeassistant.exceptions import HomeAssistantError
+
+            if self._limit_pending:
+                raise HomeAssistantError("正在确认充电上限，请勿重复提交")
+            self._limit_pending = True
+            try:
+                await set_limit(self, value)
+            finally:
+                self._limit_pending = False
+                self.async_write_ha_state()
+            return
+
         setter = getattr(self, "_sync_setter", None)
         if setter and not self._api.mesh_enabled:
             try:
