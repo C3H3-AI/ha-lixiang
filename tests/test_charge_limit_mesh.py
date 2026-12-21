@@ -129,7 +129,21 @@ def test_timeout(limit, monkeypatch):
             ],
             True,
         ),
+        (
+            [
+                [
+                    ["_jobList_", ["old", ["create", "!!!!!1s2", {"cmdKey": "x"}]]],
+                    1791074665873.0,
+                    "veh.demo",
+                    "clo-demo",
+                    "",
+                    None,
+                ],
+            ],
+            True,
+        ),
         ([[1, 2, 3, 4, 5, 6], "SYNC"], False),
+        ([[1, 2, 3, 4, 5, 6]], False),
         ([], False),
         (["SYNC", "bad"], False),
     ],
@@ -158,6 +172,37 @@ def test_charging_history(history, valid):
     else:
         with pytest.raises(ValueError):
             r.sync(*args, charge_limit=True)
+
+
+def test_route_waits_full_timeout(tmp_path, monkeypatch):
+    """The route channels must not cut the caller timeout down to 8 seconds."""
+    from contextlib import contextmanager
+
+    path = tmp_path / "entry.json"
+    path.write_text("{}")
+    control = client.MeshControl(path, "demo")
+    seen = {}
+    stream = MagicMock()
+    stream.src = "test"
+    stream.node = "node"
+    stream.pull.side_effect = TimeoutError("end")
+
+    @contextmanager
+    def channel(deadline, auth, token, charging, route, check):
+        seen["deadline"] = deadline
+        stream.deadline = deadline
+        yield stream, "pending"
+
+    monkeypatch.setattr(control, "_channel", channel)
+    monkeypatch.setattr(client, "load_credentials", lambda *_: {})
+    monkeypatch.setattr(client, "vss_token", lambda *_: "fake")
+    monkeypatch.setattr(client, "create_job", lambda *_: ("job", ["update"]))
+
+    result = control.execute(
+        "sentinelModeSetting", {"sentinelSwitch": 0}, True, 40, lambda: None
+    )
+    assert result == {"ok": False, "status": "unconfirmed"}
+    assert stream.deadline == seen["deadline"]
 
 
 def test_limit_scope():

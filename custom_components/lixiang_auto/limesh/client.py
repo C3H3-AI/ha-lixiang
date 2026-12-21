@@ -184,9 +184,6 @@ class MeshControl:
                 response = {"requestId": job, "operationId": job, "cmdKey": key}
                 if not poll:
                     return {**response, "msg": "已发送，未确认执行结果"}
-                if charging or route in ("charging", "sentinelModeSetting"):
-                    # Bound the acknowledgement wait. VSS confirms the actual change.
-                    relay.deadline = min(deadline, time.monotonic() + 8)
                 while True:
                     remaining(deadline)
                     if result(relay.pull(), job):
