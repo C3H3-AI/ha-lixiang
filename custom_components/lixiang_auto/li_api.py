@@ -605,6 +605,12 @@ _JOB_CHANNEL_COMMANDS = frozenset({
     "MoveOffModify",
     "ReserveFridgeData",              # 冰箱预约
     "sceneModeCtrl",                  # 场景模式
+    # ---- 年卡 AI 开关（CarKeyAIStatusAndInteractive → metaJobService）----
+    #   App: XVehicleJobHelper.remoteVehAISwitch("remote_ai_open"/"remote_ai_close")
+    #   + commandDestParamsMap: CarKeyAIStatusAndInteractiveOpen/Close →
+    #     mob.metaJobService.CarKeyAIStatusAndInteractive
+    "remote_ai_open",
+    "remote_ai_close",
 })
 # ⚠️ 历史误判记录（2026-10-07 修正）：
 #   本表注释曾把 sentinelModeSetting 与 "remoteVehSvm" 列为「HTTP 实测能用」
