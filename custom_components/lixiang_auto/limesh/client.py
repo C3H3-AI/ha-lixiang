@@ -104,7 +104,13 @@ def result(updates, job):
                             if str(code).lstrip("-").isdigit() and len(str(code)) <= 6
                             else None
                         )
-                        raise ControlError("LiMesh 车辆执行失败", safe)
+                        msg = part.get("msg") or ""
+                        text = "LiMesh 车辆执行失败"
+                        if isinstance(msg, str) and msg.strip():
+                            # 车辆返回的原因（如「车辆已启动，不支持远程拍照」）
+                            # 比只有 code 有助于用户判断
+                            text = f"LiMesh 车辆执行失败：{msg.strip()}"
+                        raise ControlError(text, safe)
                 if kind == "done":
                     raise ValueError
     return False
