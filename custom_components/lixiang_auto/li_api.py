@@ -2,7 +2,7 @@
 
 认证链 (全部经真实请求验证, 见 docs/实时状态打通_20260906.md):
   1. PAKE 密码登录 (pake_login) → 会话 sso_token cookie (13天) + 主Bearer + refresh_token
-  2. 会话 cookie POST /api/auth (response_type=token) → 各服务 scope token (15分钟)
+  2. 会话 cookie POST /api/auth (response_type=token) → 各服务 scope token (有效期由 expires_in 指定)
      注意: 裸 Bearer 换不了 scope token (login_required), 必须带登录会话 cookie;
      refresh_token 续期不会重新种 cookie, 故密码是唯一的长期免维护凭据。
     ★ 2026-10-10：据此把恢复分成两档 ——
@@ -69,6 +69,11 @@ AUD_VSS = "1j0vgTqagJUHuT6nLmbTGx"
 AUD_SERVICE_CARD = "26FehzsHlrllCSaqI9bFYG"
 SCOPE_VSS = "vss:get-batch"
 SCOPE_CARD = "login offline_access"
+
+# 缺少有效期时按实测最短的 MMS / LCP BFF 有效期估算。
+_DEFAULT_SCOPE_TOKEN_TTL_SECONDS = 300
+_SCOPE_TOKEN_CACHE_RATIO = 0.9
+_MAX_EXPIRES_IN_DIGITS = 10
 
 # ---------- 车控双 token (2026-09-22 实测打通) ----------
 # cmd/send 需要【两个】token, 缺一不可:
@@ -1109,7 +1114,7 @@ class LiApiClient:
         self._login()
         return self._cli
 
-    def _exchange(self, scope: str, audience: str) -> str:
+    def _exchange(self, scope: str, audience: str) -> tuple[str, float]:
         """用登录会话 cookie 换 scope token (response_type=token).
 
         ★ 2026-10-10 client 参数回退（实测对照矩阵 B/D ✅ vs A/C ❌）：
@@ -1146,12 +1151,13 @@ class LiApiClient:
         raise last_err if last_err else LiApiError(f"换 token 失败 ({scope})")
 
     def _do_exchange(self, cli, client_key: str,
-                     scope: str, audience: str) -> str:
+                     scope: str, audience: str) -> tuple[str, float]:
         """单次 /api/auth 换取（client 参数由 client_key 指定，失败抛 LiApiError）。"""
         # ★ client_id/redirect_uri：lixiang=主 App，livis=理想同学独立 client
         client_id, _, redirect_uri = (
             APP_LOGIN_PARAMS.get(client_key) or APP_LOGIN_PARAMS["lixiang"]
         )
+        started = time.monotonic()
         r = cli._sess.post(
             f"{BASE_ID}/api/auth",
             data={
@@ -1252,15 +1258,20 @@ class LiApiClient:
             _LOGGER.debug("换token成功 grant参数: scope=%s aud=%s keys=%s",
                           params.get("scope", "?"), params.get("audience", "?"),
                           sorted(params.keys()))
-        return tok
+        # 显式返回 0 时不缓存。仅在缺失或格式异常时使用默认值。
+        raw = params.get("expires_in", "")
+        lifetime = _DEFAULT_SCOPE_TOKEN_TTL_SECONDS
+        if raw.isascii() and raw.isdecimal() and len(raw) <= _MAX_EXPIRES_IN_DIGITS:
+            lifetime = int(raw)
+        return tok, started + lifetime * _SCOPE_TOKEN_CACHE_RATIO
 
-    def _get_scoped(self, name: str, scope: str, audience: str, ttl: int = 780) -> str:
-        """scope token 缓存获取 (默认提前 2 分钟过期; 失效自动重登一次)."""
+    def _get_scoped(self, name: str, scope: str, audience: str) -> str:
+        """scope token 缓存获取 (按 expires_in 提前刷新，仅会话失效时重登一次)."""
         ent = self._tokens.get(name)
         if ent and ent[1] > time.monotonic():
             return ent[0]
         try:
-            tok = self._exchange(scope, audience)
+            tok, refresh_at = self._exchange(scope, audience)
         except LiApiError as err:
             # ★ 2026-10-08：scope 被策略拒绝 ≠ 会话失效 —— 重登不仅修不了，
             #   还会因 _login() 内的 _tokens.clear() 形成「每分钟重登+清缓存」
@@ -1275,10 +1286,11 @@ class LiApiClient:
                 _LOGGER.info("会话失效, 重新登录 (%s)", name)
                 self._cli = None
                 self._login()
-                tok = self._exchange(scope, audience)
+                tok, refresh_at = self._exchange(scope, audience)
             else:
                 raise
-        self._tokens[name] = (tok, time.monotonic() + ttl)
+        if refresh_at > time.monotonic():
+            self._tokens[name] = (tok, refresh_at)
         return tok
 
     # ---------- 车控双 token ----------
@@ -1294,7 +1306,7 @@ class LiApiClient:
         if self._use_send_command_channel():
             try:
                 return self._get_scoped(
-                    "mesh_full", SCOPE_MESH_FULL, AUD_MESH, ttl=780)
+                    "mesh_full", SCOPE_MESH_FULL, AUD_MESH)
             except Exception as err:  # noqa: BLE001
                 # ★★ 2026-10-19 兜底（重要）：
                 #   send-command 与 real-time-state 同属 `/ssp-as-mobile-api/v3-0/`
@@ -1306,14 +1318,14 @@ class LiApiClient:
                     "MESH(完整五件套) 换取失败(%s)，退回主 Bearer 试 send-command",
                     type(err).__name__)
                 return self._travel_bearer()
-        return self._get_scoped("mesh", SCOPE_MESH, AUD_MESH, ttl=780)
+        return self._get_scoped("mesh", SCOPE_MESH, AUD_MESH)
 
     def _get_vat_token(self) -> str:
-        """VAT token: cmd/send 的 body.token 字段 (JWT, ~20h)。
+        """VAT token: cmd/send 的 body.token 字段 (JWT)。
 
         scope 必须按 remoteVeh<Cmd>:<VIN> 逐条列出。
         """
-        return self._get_scoped("vat", vat_scope(self._vin), AUD_VAT, ttl=19 * 3600)
+        return self._get_scoped("vat", vat_scope(self._vin), AUD_VAT)
 
     def invalidate_tokens(self) -> None:
         """清空 token 缓存 (强制下次重新换取)."""
@@ -2413,7 +2425,7 @@ class LiApiClient:
 
     def _get_mms_token(self) -> str:
         """MMS token（通知 API 用）。"""
-        return self._get_scoped("mms", SCOPE_MMS, AUD_MMS, ttl=780)
+        return self._get_scoped("mms", SCOPE_MMS, AUD_MMS)
 
     def get_notifications(
         self,
@@ -2488,7 +2500,7 @@ class LiApiClient:
           本接口走 IDaaS scope token，登录后即可用。
         """
         tok = self._get_scoped("saos_vehicle", SCOPE_SAOS_VEHICLE,
-                               AUD_SAOS_VEHICLE, ttl=780)
+                               AUD_SAOS_VEHICLE)
         r = self._signed_call("GET", EP_SAOS_VEHICLES, "", tok)
         data = r.get("data")
         if isinstance(data, list):
@@ -2512,7 +2524,7 @@ class LiApiClient:
           `/lcp-bff-app-api`，故此通道下其余端点（充电偏好、充电记录等）
           在拿到 X-CHJ-Token 后亦可复用本方法模式。
         """
-        tok = self._get_scoped("lcp_bff", SCOPE_LCP_BFF, AUD_LCP_BFF, ttl=780)
+        tok = self._get_scoped("lcp_bff", SCOPE_LCP_BFF, AUD_LCP_BFF)
         r = self._signed_call("GET", EP_LCP_PNC_LIST, "", tok)
         data = r.get("data") if isinstance(r, dict) else None
         if isinstance(data, list):
@@ -3289,7 +3301,7 @@ class LiApiClient:
           实测），故不再尝试单 scope，也没有回退分支。
         """
         return self._get_scoped(
-            "taskmaster", SCOPE_TASK_MASTER, AUD_VSS, ttl=1800)
+            "taskmaster", SCOPE_TASK_MASTER, AUD_VSS)
 
     def _task_call(self, method: str, path: str, body: str = "") -> dict:
         """任务接口统一入口：完整五件套 token + App 实测头签名调用。

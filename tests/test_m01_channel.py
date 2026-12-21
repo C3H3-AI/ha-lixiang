@@ -688,7 +688,7 @@ class TestM01TokenFallback:
         i = src.find("def _get_mesh_token")
         body = src[i:i + 1800]
         # X 系那一支必须是简单直返，不带 try
-        assert 'self._get_scoped("mesh", SCOPE_MESH, AUD_MESH, ttl=780)' in body
+        assert 'self._get_scoped("mesh", SCOPE_MESH, AUD_MESH)' in body
 
 
 class TestNoDuplicatedDetectionLogic:

@@ -62,11 +62,19 @@ def _top(name):
 
 def _method(name, extra=None):
     src = LI_API.read_text(encoding="utf-8")
-    for node in ast.walk(ast.parse(src)):
+    tree = ast.parse(src)
+    for node in ast.walk(tree):
         if isinstance(node, ast.ClassDef) and node.name == "LiApiClient":
             for sub in node.body:
                 if isinstance(sub, ast.FunctionDef) and sub.name == name:
                     ns = _ns()
+                    if name == "_do_exchange":
+                        for stmt in tree.body:
+                            if isinstance(stmt, ast.Assign) and isinstance(stmt.targets[0], ast.Name):
+                                key = stmt.targets[0].id
+                                if key in {"_DEFAULT_SCOPE_TOKEN_TTL_SECONDS", "_SCOPE_TOKEN_CACHE_RATIO",
+                                           "_MAX_EXPIRES_IN_DIGITS"}:
+                                    ns[key] = ast.literal_eval(stmt.value)
                     ns.update(extra or {})
                     exec(compile(ast.Module(body=[sub], type_ignores=[]),
                                  f"<{name}>", "exec"), ns)
@@ -114,18 +122,18 @@ class _Scoped:
         err = self._errors.pop(0) if self._errors else None
         if err is not None:
             raise err
-        return "TOK-" + str(len(self.exchanges))
+        return "TOK-" + str(len(self.exchanges)), time.monotonic() + 810
 
 
 class TestGetScopedRelogin:
-    def _run(self, errors, ttl=780):
+    def _run(self, errors):
         cls = _method("_get_scoped", extra={
             "_is_scope_denied": _top("_is_scope_denied"),
             "_is_session_loss": _top("_is_session_loss"),
         })
         c = cls()
         inst = _Scoped(errors)
-        return inst, cls._get_scoped(inst, "vss", "AUD", ttl)
+        return inst, cls._get_scoped(inst, "vss", "scope", "AUD")
 
     def test_relogins_on_login_required(self):
         inst, tok = self._run([_LiApiError("HTTP 300 error=login_required")])
@@ -146,7 +154,7 @@ class TestGetScopedRelogin:
             "_is_session_loss": _top("_is_session_loss")})
         inst = _Scoped([_LiApiError("HTTP 502 bad gateway")])
         try:
-            cls._get_scoped(inst, "vss", "AUD", 780)
+            cls._get_scoped(inst, "vss", "scope", "AUD")
         except _LiApiError:
             pass
         assert inst.logins == [], "服务端 5xx 竟然触发了密码重登"
@@ -158,7 +166,7 @@ class TestGetScopedRelogin:
         inst = _Scoped([_LiApiError("HTTP 300 error=login_required")])
         inst._password = ""
         try:
-            cls._get_scoped(inst, "vss", "AUD", 780)
+            cls._get_scoped(inst, "vss", "scope", "AUD")
         except _LiApiError:
             pass
         assert inst.logins == []
@@ -168,8 +176,8 @@ class TestGetScopedRelogin:
             "_is_scope_denied": _top("_is_scope_denied"),
             "_is_session_loss": _top("_is_session_loss")})
         inst = _Scoped([])
-        a = cls._get_scoped(inst, "vss", "AUD", 780)
-        b = cls._get_scoped(inst, "vss", "AUD", 780)
+        a = cls._get_scoped(inst, "vss", "scope", "AUD")
+        b = cls._get_scoped(inst, "vss", "scope", "AUD")
         assert a == b and len(inst.exchanges) == 1, "成功结果没被缓存"
 
 
@@ -192,6 +200,54 @@ class _Sess:
 class _Cli:
     def __init__(self, resp):
         self._sess = _Sess(resp)
+
+
+class TestScopedExpiry:
+    def _client(self):
+        from types import SimpleNamespace
+
+        clock = SimpleNamespace(now=1000, time=time.time)
+        clock.monotonic = lambda: clock.now
+        exchange = _method("_do_exchange", {"time": clock})
+        scoped = _method("_get_scoped", {"time": clock})
+        client = scoped()
+        client._tokens = {}
+        client._device_id = "DEVID"
+        client.calls = 0
+
+        def grant(scope, audience):
+            client.calls += 1
+            location = f"https://cb#access_token=tok{client.calls}&{scope}"
+            return exchange._do_exchange(client, _Cli(_Resp(location=location)),
+                                         "lixiang", scope, audience)
+
+        client._exchange = grant
+        return client, clock
+
+    def test_independent_deadlines_and_refresh_boundary(self):
+        client, clock = self._client()
+        for seconds in (300, 900, 120000, 172800):
+            name = str(seconds)
+            client._get_scoped(name, f"expires_in={seconds}", "AUD")
+            assert client._tokens[name][1] == 1000 + seconds * 0.9
+        clock.now = 1269
+        assert client._get_scoped("300", "expires_in=300", "AUD") == "tok1"
+        clock.now = 1270
+        assert client._get_scoped("300", "expires_in=600", "AUD") == "tok5"
+        assert client._tokens["300"][1] == 1810
+        assert client._get_scoped("900", "expires_in=900", "AUD") == "tok2"
+
+    def test_missing_or_invalid_lifetime_uses_fallback(self):
+        client, clock = self._client()
+        for scope in ("", "expires_in=-1", "expires_in=bad", "expires_in=1.2",
+                      "expires_in=99999999999"):
+            client._get_scoped(scope, scope, "AUD")
+            assert client._tokens[scope][1] == clock.now + 270
+
+    def test_explicit_zero_disables_caching(self):
+        client, _ = self._client()
+        client._get_scoped("mms", "expires_in=0", "AUD")
+        assert "mms" not in client._tokens
 
 
 class TestExchangeErrorHint:
