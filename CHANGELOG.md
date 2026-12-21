@@ -4,6 +4,20 @@
 
 ---
 
+## [1.8.1] — 2026-12-21
+
+> 修复 LiMesh 命令失败时**看不到真实异常**的问题。
+
+### 修复
+
+- **LiMesh 执行失败的真实异常被吞掉**：`limesh/client.py` 的 `except Exception`
+  把异常转成兜底文案（「LiMesh 未发送，请检查连接和授权…」）并用 `from None`
+  丢弃原异常；整个 `limesh/` 目录没有 logger → HA 日志（即使 DEBUG）看不到
+  失败原因。现在 `client.py` 用 `logging.getLogger(__name__)` 记录
+  `LiMesh 执行失败: <类型>: <消息>`。
+
+---
+
 ## [1.8.0] — 2026-12-20
 
 > 新增**可选的 LiMesh 车控通道（实验性）**——由社区贡献者 `gao19970120` 实现（PR #157），
