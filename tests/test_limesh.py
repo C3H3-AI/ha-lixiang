@@ -230,3 +230,29 @@ def test_routing_and_readonly(api_module, key):
     if baseline:
         with pytest.raises(m.LiChannelNotSupported):
             api.send_command_raw(key, data)
+
+
+def test_dest_job_uris_meta_job():
+    """metaJobService 多目标通道的 URI 构造（App LXUriUtils 实证对照）。"""
+    src, dst = relay.dest_job_uris(
+        "mob", "VIN123", "acct9", "mob.metaJobService.sentinelModeSetting"
+    )
+    assert src == (
+        "mob.VIN123.mob.acct9.metaJobService.sentinelModeSetting"
+    )
+    assert dst == "clo.mob.VIN123.mob.metaJobService.sentinelModeSetting"
+
+    src2, dst2 = relay.dest_job_uris(
+        "mob", "VIN123", "acct9", "mob.metaJobService.sceneModeCtrl"
+    )
+    assert src2 == "mob.VIN123.mob.acct9.metaJobService.sceneModeCtrl"
+    assert dst2 == "clo.mob.VIN123.mob.metaJobService.sceneModeCtrl"
+
+    # 无 destParams → None（走普通 vehCtrlService 通道）
+    assert relay.dest_job_uris("mob", "VIN123", "acct9", None) is None
+
+    # cmdKey → destParams 映射
+    assert relay.DEST_PARAMS["sentinelModeSetting"] == (
+        "mob.metaJobService.sentinelModeSetting"
+    )
+    assert relay.DEST_PARAMS["sceneModeCtrl"] == "mob.metaJobService.sceneModeCtrl"

@@ -16,6 +16,45 @@ SERVER_PUBLIC_KEY = bytes.fromhex(
 )
 LIMIT = 1024 * 1024
 
+#: App 的 destParams（XControlDestParamsConst，JADX 实证 2026-12-21）：
+#: 走 metaJobService 多目标通道的命令必须带对应 destParams，
+#: 服务端按它路由到独立的 RMetaJobList；普通 vehCtrlService 命令 destParams=None。
+DEST_PARAMS = {
+    "sentinelModeSetting": "mob.metaJobService.sentinelModeSetting",
+    "sceneModeCtrl": "mob.metaJobService.sceneModeCtrl",
+    "CarKeyAIStatusAndInteractiveOpen": "mob.metaJobService.CarKeyAIStatusAndInteractive",
+    "CarKeyAIStatusAndInteractiveClose": "mob.metaJobService.CarKeyAIStatusAndInteractive",
+    "MoveOffOnTimeData": "mob.metaJobService.MoveOffOnTimeData",
+    "ReserveFridgeData": "mob.metaJobService.ReserveFridgeData",
+    "mobAdControl": "mob.metaJobService.mobAdControl",
+}
+
+#: destParams → destJobSourceUri 的服务后缀（LXUriUtils.destJobSourceUri，
+#: JADX 实证）。未列出的 destParams 用 "remoteChargingControl" 兜底，
+#: 与 App 逻辑一致。
+_DEST_PARAMS_SUFFIX = {
+    "mob.metaJobService.mobileVehSvm": ".jobService.mobileVehSvm",
+    "mob.metaJobService.sentinelModeSetting": ".metaJobService.sentinelModeSetting",
+    "mob.metaJobService.sceneModeCtrl": ".metaJobService.sceneModeCtrl",
+    "mob.metaJobService.CarKeyAIStatusAndInteractive": ".metaJobService.CarKeyAIStatusAndInteractive",
+    "mob.metaJobService.MoveOffOnTimeData": ".metaJobService.MoveOffOnTimeData",
+    "mob.metaJobService.ReserveFridgeData": ".metaJobService.ReserveFridgeData",
+    "mob.metaJobService.mobAdControl": ".metaJobService.mobAdControl",
+}
+
+
+def dest_job_uris(terminal, vin, account_id, dest_params):
+    """按 App 的 destJobSourceUri/jobOtherDestUri 生成 (source, dest) URI。
+
+    返回 None 表示走普通 vehCtrlService.vehCtrlJobList 通道。
+    """
+    if not dest_params:
+        return None
+    src = f"{terminal}.{vin}.{terminal}.{account_id}"
+    suffix = _DEST_PARAMS_SUFFIX.get(dest_params, ".vehCtrlService.remoteChargingControl")
+    dst = f"clo.{terminal}.{vin}.{dest_params}"
+    return src + suffix, dst
+
 
 def remaining(deadline):
     seconds = deadline - time.monotonic()
@@ -132,13 +171,18 @@ class Relay:
         mid = self.message("req", None)
         return self.receive("res", mid)[8]
 
-    def sync(self, auth, vin, token):
+    def sync(self, auth, vin, token, dest_params=None):
         self.connect(auth)
         terminal = auth.get("terminal") or "watch"
-        self.src = (
-            f"{terminal}.{vin}.{terminal}.{auth['account_id']}.vehCtrlService.vehCtrlJobList"
-        )
-        self.dst = f"clo.{terminal}.{vin}.{terminal}.vehCtrlService.vehCtrlJobList"
+        uris = dest_job_uris(terminal, vin, auth["account_id"], dest_params)
+        if uris is not None:
+            # metaJobService 多目标通道：src/dst 都换成该目标服务的独立 jobList
+            self.src, self.dst = uris
+        else:
+            self.src = (
+                f"{terminal}.{vin}.{terminal}.{auth['account_id']}.vehCtrlService.vehCtrlJobList"
+            )
+            self.dst = f"clo.{terminal}.{vin}.{terminal}.vehCtrlService.vehCtrlJobList"
         self.send(
             {
                 "incomingFilterConfig": {"allow": [f"/^{terminal}.*/"]},
