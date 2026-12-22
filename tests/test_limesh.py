@@ -286,3 +286,47 @@ def test_http_control_keys_do_not_use_mesh(api_module, monkeypatch):
         with pytest.raises(RuntimeError, match="http"):
             api.send_command(key, {"test": 1})
         mesh.execute.assert_not_called()
+
+
+def test_scene_job_ss3_flat(tmp_path):
+    """场景模式（open/quit/quit_lock）走 SS3 平铺 + VAT token（实车验证）。"""
+    path = tmp_path / "entry.json"
+    staged = path.with_suffix(".pending.json")
+    staged.write_text(json.dumps(profile("demo")))
+    auth.import_credentials(path, "demo")
+    credentials = auth.load_credentials(path, "demo")
+    data = {"timestamp": 123, "sceneMode": "3"}
+    job, update = client.create_job(
+        credentials, "open", data, "source", "node", "vat-token")
+    assert job.startswith("open_")
+    initial = update[0][1][1][2]
+    # 平铺：timestamp/sceneMode 与 cmdKey 同级，无 cmdData / sign / payload
+    assert initial["cmdKey"] == "open"
+    assert initial["timestamp"] == 123 and initial["sceneMode"] == "3"
+    assert initial["token"] == "vat-token"
+    assert "cmdData" not in initial and "sign" not in initial
+    # 无 vat：退回 SS4（平铺 + sign/payload，无 cmdData）
+    job2, update2 = client.create_job(
+        credentials, "open", data, "source", "node")
+    initial2 = update2[0][1][1][2]
+    assert initial2["timestamp"] == 123 and initial2["sceneMode"] == "3"
+    assert "cmdData" not in initial2 and "sign" in initial2
+    assert "token" not in initial2
+
+
+def test_result_xmode_3029_progress_waits():
+    """3029 = xmode progressing（场景模式进行中）→ 继续等 done，不抛错。"""
+    def event(job, kind, payload):
+        return [
+            ["_jobList_", [job, [kind, None, json.dumps(payload)]]],
+            1,
+            "src",
+            "node",
+        ]
+
+    progressing = {"code": 3029, "success": True,
+                   "extraMsg": "VEHICLE_SUCCESS_XMODE_PROGRESSING"}
+    assert client.result([event("id", "progress", progressing)], "id") is False
+    assert client.result(
+        [event("id", "progress", progressing),
+         event("id", "done", {"code": 0, "success": True})], "id")

@@ -287,8 +287,13 @@ def type_to_option(ac_type: str) -> str:
 #   状态：VSS 只有 Vehicle.CarSettings.SceneMode.ModeState（0/1，无具体模式）
 #     → current_option 由 0/1 + 本实体的记忆（最近一次设置）推断；
 #       记忆在重启后丢失 → 若 ModeState=1 且无记忆则显示 None（未知）
+# ★ 2026-12-22 实车（L6）验证：
+#   - open/quit 走 JOB（SS3 平铺 + VAT token）成功：露营(3) → VSS ModeState=3；
+#     退出 → 0。
+#   - 「小憩」(2) → 车端 301「未知的模式」（L6 不支持 / 非该编号）→ 不列选项。
+#   - VSS `Vehicle.CarSettings.SceneMode.ModeState` 直接是场景编号（2..6；0=未设置），
+#     不是布尔！
 SCENE_MODES = {
-    "小憩": "2",
     "露营": "3",
     "洗车": "4",
     "离车不下电": "5",
@@ -300,9 +305,10 @@ _SCENE_VALUE_TO_OPTION = {v: k for k, v in SCENE_MODES.items()}
 
 
 class LiCarSceneModeSelect(CoordinatorEntity, SelectEntity):
-    """场景模式选择（小憩 / 露营 / 洗车 / 离车不下电 / 宠物 / 关闭）.
+    """场景模式选择（露营 / 洗车 / 离车不下电 / 宠物 / 关闭）.
 
     JOB 命令：open/quit + sceneMode → mob.metaJobService.sceneModeCtrl。
+    「小憩」(2) 车端 301 未知的模式，不提供。
     """
 
     _attr_has_entity_name = True
@@ -334,20 +340,23 @@ class LiCarSceneModeSelect(CoordinatorEntity, SelectEntity):
 
     @property
     def current_option(self) -> str | None:
+        """★ 2026-12-22 实车验证：VSS `SceneMode.ModeState` 直接是场景编号
+        （0=未设置；2=小憩 3=露营 4=洗车 5=离车不下电 6=宠物），
+        不是 0/1 —— 选「露营」后 sensor 变 3，退出后回 0。
+        """
         import time as _t
 
         mode_state = self._vss(self._STATE_KEY)
+        if mode_state is None:
+            return None
         if mode_state == 0:
             return SCENE_OFF
+        option = _SCENE_VALUE_TO_OPTION.get(str(mode_state))
+        if option is not None:
+            return option
+        # 未知数值（如 1）：若有刚设置的记忆则用它（VSS 尚未刷新）
         if self._remembered is not None and _t.monotonic() < self._remembered_until:
-            if mode_state == 1:
-                return self._remembered
-            return None
-        self._remembered = None
-        self._remembered_until = 0.0
-        if mode_state == 1:
-            # 已设置但本实体不知道是哪一个（重启后/App 上开启的）
-            return None
+            return self._remembered
         return None
 
     @property
