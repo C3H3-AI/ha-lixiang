@@ -416,6 +416,7 @@ def test_wrapped_nonempty_slots_preserved(limit):
             "metaJobService.sentinelModeSetting",
             "sentinelModeSetting",
         ),
+        ("sceneModeCtrl", "metaJobService.sceneModeCtrl", "sceneModeCtrl"),
     ],
 )
 def test_mobile_routes(route, source, dest):
@@ -459,3 +460,12 @@ def test_charge_start_stop_route():
         "remote_charge_control",
         {"controlType": "1", "chargingLimit": "90"},
     ) is True
+
+
+def test_scene_mode_route():
+    # 场景模式：open/quit/quit_lock + sceneMode → sceneModeCtrl（metaJobService）
+    for key in ("open", "quit", "quit_lock"):
+        assert client.extra_route(
+            key, {"timestamp": 1, "sceneMode": "3"}) == "sceneModeCtrl"
+    assert client.extra_route("open", {"timestamp": 1}) is None
+    assert client.extra_route("open", {}) is None
