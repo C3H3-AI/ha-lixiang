@@ -78,11 +78,23 @@ async def async_setup_entry(
     if li_api is None:
         _LOGGER.warning("无密码登录凭据，跳过 select 实体")
         return
-    async_add_entities([
+    ents = [
         LiCarAcTypeSelect(coordinator, li_api, device_info, vin),
         # ★ 2026-09-24 新增：充电模式（预约/结束/低价充电）
         LiCarChargingModeSelect(coordinator, li_api, device_info, vin),
-    ])
+    ]
+    # ★ 2026-12-22 新增：场景模式（小憩/露营/洗车/离车不下电/宠物）
+    #   走 JOB（open/quit + sceneMode → mob.metaJobService.sceneModeCtrl）：
+    #   仅在启用 LiMesh 且车型支持 remoteSceneMode 时创建。
+    ability = _d.get("ability")
+    try:
+        _scene_ok = bool(getattr(li_api, "mesh_enabled", False)) and bool(
+            ability is not None and ability.is_supported("remoteSceneMode"))
+    except Exception:  # noqa: BLE001
+        _scene_ok = False
+    if _scene_ok:
+        ents.append(LiCarSceneModeSelect(coordinator, li_api, device_info, vin))
+    async_add_entities(ents)
 
 
 class LiCarAcTypeSelect(CoordinatorEntity, SelectEntity):
@@ -263,3 +275,123 @@ def option_to_type(option: str) -> str:
 def type_to_option(ac_type: str) -> str:
     """acCtrlType → 选项名."""
     return _TYPE_TO_OPTION.get(ac_type, DEFAULT_OPTION)
+
+
+# ★ 2026-12-22 场景模式（App：XVehicleJobHelper.remoteVehScene / closePetModeAndLock）
+#
+#   cmdKey = "open" / "quit"（"quit_lock" 仅宠物退出并闭锁）
+#   cmdData = {"timestamp": <ms Long>, "sceneMode": "<2..6>"}
+#   destParams = mob.metaJobService.sceneModeCtrl（JOB 通道）
+#   场景编号（smali 实证）：2=小憩(resting) 3=露营(camping)
+#     4=擦车(washcar) 5=离车不下电(departure) 6=宠物(pet)
+#   状态：VSS 只有 Vehicle.CarSettings.SceneMode.ModeState（0/1，无具体模式）
+#     → current_option 由 0/1 + 本实体的记忆（最近一次设置）推断；
+#       记忆在重启后丢失 → 若 ModeState=1 且无记忆则显示 None（未知）
+SCENE_MODES = {
+    "小憩": "2",
+    "露营": "3",
+    "洗车": "4",
+    "离车不下电": "5",
+    "宠物": "6",
+}
+SCENE_OFF = "关闭"
+_SCENE_OPTIONS = [SCENE_OFF, *SCENE_MODES.keys()]
+_SCENE_VALUE_TO_OPTION = {v: k for k, v in SCENE_MODES.items()}
+
+
+class LiCarSceneModeSelect(CoordinatorEntity, SelectEntity):
+    """场景模式选择（小憩 / 露营 / 洗车 / 离车不下电 / 宠物 / 关闭）.
+
+    JOB 命令：open/quit + sceneMode → mob.metaJobService.sceneModeCtrl。
+    """
+
+    _attr_has_entity_name = True
+    _attr_name = "场景模式"
+    _attr_icon = "mdi:palette"
+    _attr_options = _SCENE_OPTIONS
+
+    _STATE_KEY = "scene_mode"
+
+    def __init__(self, coordinator, li_api, device_info, vin: str) -> None:
+        super().__init__(coordinator)
+        self._api = li_api
+        self._rid = route_id_of_vin(vin)
+        self._attr_unique_id = f"{DOMAIN}_{self._rid}_sel_scene_mode"
+        self._attr_device_info = device_info
+        self._remembered: str | None = None
+        self._remembered_until: float = 0.0
+        self._last_result: dict | None = None
+
+    def _vss(self, key: str):
+        sig = (self.coordinator.data or {}).get("vss", {}).get(key) or {}
+        v = sig.get("value")
+        if v is None:
+            return None
+        try:
+            return int(float(str(v).strip('"')))
+        except (TypeError, ValueError):
+            return None
+
+    @property
+    def current_option(self) -> str | None:
+        import time as _t
+
+        mode_state = self._vss(self._STATE_KEY)
+        if mode_state == 0:
+            return SCENE_OFF
+        if self._remembered is not None and _t.monotonic() < self._remembered_until:
+            if mode_state == 1:
+                return self._remembered
+            return None
+        self._remembered = None
+        self._remembered_until = 0.0
+        if mode_state == 1:
+            # 已设置但本实体不知道是哪一个（重启后/App 上开启的）
+            return None
+        return None
+
+    @property
+    def extra_state_attributes(self) -> dict:
+        attrs = {
+            "cmd_key": "open/quit",
+            "scene_modes": dict(SCENE_MODES),
+            "mode_state": self._vss(self._STATE_KEY),
+        }
+        attrs.update(job_channel_readonly_attrs("sceneModeCtrl", self._api))
+        if self._last_result is not None:
+            attrs["last_command_result"] = self._last_result
+        return attrs
+
+    @require_control
+    async def async_select_option(self, option: str) -> None:
+        import time as _t
+        from homeassistant.exceptions import HomeAssistantError
+
+        if option not in _SCENE_OPTIONS:
+            raise HomeAssistantError(f"未知场景模式: {option}")
+
+        now_ms = int(_t.time() * 1000)
+        if option == SCENE_OFF:
+            cur = self.current_option
+            scene = SCENE_MODES.get(cur or "")
+            if scene is None:
+                raise HomeAssistantError("无法确定当前场景模式，未发送")
+            key = "quit"
+            data = {"timestamp": now_ms, "sceneMode": scene}
+        else:
+            key = "open"
+            data = {"timestamp": now_ms, "sceneMode": SCENE_MODES[option]}
+
+        try:
+            res = await self.hass.async_add_executor_job(
+                self._api.send_command, key, data)
+            self._last_result = res
+            self._remembered = SCENE_OFF if option == SCENE_OFF else option
+            self._remembered_until = _t.monotonic() + 600.0
+            _LOGGER.info("场景模式 %s (%s): %s", option, key, res)
+        except Exception as err:  # noqa: BLE001
+            _LOGGER.error("场景模式 %s 失败: %s", option, err)
+            from .li_api import label_command_error as _label
+            raise _label(getattr(self, "_attr_name", None) or "场景模式", err) from err
+        self.async_write_ha_state()
+        await self.coordinator.async_request_refresh()

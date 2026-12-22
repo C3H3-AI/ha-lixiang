@@ -52,6 +52,11 @@ def extra_route(key, data):
         return key
     if key == "mobileVehSvm" and data.get("vehImage") == "veh_svm_image":
         return key
+    # 场景模式（App：remoteVehScene / closePetModeAndLock）：
+    #   cmdKey = open / quit / quit_lock；cmdData = {timestamp, sceneMode}
+    #   destParams = mob.metaJobService.sceneModeCtrl
+    if key in ("open", "quit", "quit_lock") and "sceneMode" in data:
+        return "sceneModeCtrl"
     return None
 
 

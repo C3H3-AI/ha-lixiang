@@ -167,7 +167,8 @@ class Relay:
             self.src = f"mob.{vin}.mob.{auth['account_id']}.ChargingSerivce.vehCtlJobList"
             self.dst = f"clo.mob.{vin}.mob.metaJobService.remoteChargingControl"
         elif route:
-            if terminal != "mob" or route not in ("mobileVehSvm", "sentinelModeSetting"):
+            if terminal != "mob" or route not in (
+                    "mobileVehSvm", "sentinelModeSetting", "sceneModeCtrl"):
                 raise ValueError("Unsupported mobile job")
             service = "jobService" if route == "mobileVehSvm" else "metaJobService"
             self.src = f"mob.{vin}.mob.{auth['account_id']}.{service}.{route}"

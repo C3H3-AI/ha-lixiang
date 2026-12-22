@@ -106,6 +106,12 @@ X_SERIES_CHARGE_BUTTONS = (
     ("charge_stop", "停止充电", "mdi:stop-circle", "0"),
 )
 
+# ★ 2026-12-22：宠物模式「退出并闭锁」（App：closePetModeAndLock）
+#   cmdKey = quit_lock；cmdData = {timestamp, sceneMode: "6"}
+#   destParams = mob.metaJobService.sceneModeCtrl（JOB）→ 仅 mesh_enabled 时建。
+PET_QUIT_LOCK_BUTTON = ("pet_quit_lock", "宠物退出并闭锁",
+                        "mdi:paw", "quit_lock", "6")
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -146,6 +152,16 @@ async def async_setup_entry(
                 LiXChargeButton(coordinator, li_api, device_info, vin, *spec)
                 for spec in X_SERIES_CHARGE_BUTTONS
             ])
+            # 场景模式：宠物退出并闭锁（能力 remoteSceneMode）
+            ability = _d.get("ability")
+            try:
+                if ability is not None and ability.is_supported("remoteSceneMode"):
+                    async_add_entities([
+                        LiXSceneButton(coordinator, li_api, device_info, vin,
+                                       *PET_QUIT_LOCK_BUTTON)
+                    ])
+            except Exception as _err2:  # noqa: BLE001
+                _LOGGER.debug("场景按钮判定失败（忽略）: %s", _err2)
     except Exception as _err:  # noqa: BLE001
         _LOGGER.debug("充电按钮判定失败（忽略）: %s", _err)
 
@@ -236,6 +252,24 @@ class LiXChargeButton(LiCarButton):
         super().__init__(coordinator, li_api, device_info, vin, key, name, icon,
                          "remote_charge_control",
                          {"controlType": "0", "statusControlRequest": request},
+                         True)
+
+
+class LiXSceneButton(LiCarButton):
+    """X 系场景模式按钮（宠物退出并闭锁）。
+
+    cmdKey = quit_lock；cmdData = {timestamp, sceneMode: "6"}
+    destParams = mob.metaJobService.sceneModeCtrl（LiMesh JOB 路由）。
+    """
+
+    def __init__(self, coordinator, li_api, device_info, vin: str,
+                 key: str, name: str, icon: str, cmd_key: str,
+                 scene_mode: str) -> None:
+        import time as _t
+        super().__init__(coordinator, li_api, device_info, vin, key, name, icon,
+                         cmd_key,
+                         {"timestamp": int(_t.time() * 1000),
+                          "sceneMode": scene_mode},
                          True)
 
 

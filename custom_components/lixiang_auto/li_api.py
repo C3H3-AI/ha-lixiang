@@ -605,6 +605,12 @@ _JOB_CHANNEL_COMMANDS = frozenset({
     "MoveOffModify",
     "ReserveFridgeData",              # 冰箱预约
     "sceneModeCtrl",                  # 场景模式
+    # ---- 场景模式（App：remoteVehScene / closePetModeAndLock）----
+    #   cmdKey = open / quit / quit_lock；cmdData = {timestamp, sceneMode}
+    #   destParams = mob.metaJobService.sceneModeCtrl（extra_route 按 sceneMode 判定）
+    "open",
+    "quit",
+    "quit_lock",
     # ---- 年卡 AI 开关（CarKeyAIStatusAndInteractive → metaJobService）----
     #   App: XVehicleJobHelper.remoteVehAISwitch("remote_ai_open"/"remote_ai_close")
     #   + commandDestParamsMap: CarKeyAIStatusAndInteractiveOpen/Close →
