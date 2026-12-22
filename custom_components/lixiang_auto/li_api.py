@@ -1074,6 +1074,35 @@ class LiApiClient:
         """coordinator 每轮轮询后回填最近一帧信号（供同步写接口读当前值）。"""
         self._last_vss = vss or {}
 
+    def _hmi_platform(self) -> str:
+        """本车 HMI 平台代号（Hpcm.hmi_platform；取不到 → ""）。
+
+        ★ 8797 平台（hmi_platform == "1"）：HTTP cmd/send 对所有车控回 2001
+          （2026-12-22 实测反馈）→ 开启 LiMesh 后必须【全部】走 LiMesh，
+          不能再按 _JOB_CHANNEL_COMMANDS 分流（这是 App 前台/后台之外的
+          平台差异）。
+        """
+        from .vehicle_hpcm import parse_hpcm_value
+
+        vss = getattr(self, "_last_vss", None) or {}
+        for k in ("hu_diag", "Vehicle.HU.Diag.Hpcm", "/Vehicle.HU.Diag.Hpcm", "hpcm"):
+            sig = vss.get(k)
+            if sig is None:
+                continue
+            val = sig.get("value") if isinstance(sig, dict) else sig
+            hpcm = parse_hpcm_value(val)
+            if hpcm.available:
+                return str(hpcm.hmi_platform or "")
+        return ""
+
+    def _mesh_all_commands(self) -> bool:
+        """是否启用 LiMesh 后【全部】命令都走 LiMesh（不按 JOB 表分流）。
+
+        判据：Hpcm.hmi_platform == "1"（8797 平台）。该平台 HTTP 车控
+        全部 2001，必须全走 LiMesh（用户 2026-12-22 反馈 + 实测）。
+        """
+        return self._hmi_platform() == "1"
+
     def _notify_token_update(self) -> None:
         """把最新 token 交给回调（由集成侧写入 config entry 持久化）。
 
@@ -3214,7 +3243,10 @@ class LiApiClient:
             return self._send_command_via_rvc(command_key, command_data,
                                               poll=poll, timeout=timeout)
 
-        if self.mesh_enabled and _is_job_channel_command(command_key):
+        # ★ 2026-12-22：hmi_platform == "1"（8797 平台）→ 全部走 LiMesh
+        #   （HTTP cmd/send 对所有车控 2001）；其余平台仍按 JOB 表分流。
+        if self.mesh_enabled and (
+                _is_job_channel_command(command_key) or self._mesh_all_commands()):
             return self._mesh_command(command_key, command_data, poll, timeout, _ticket)
 
         if wake:
