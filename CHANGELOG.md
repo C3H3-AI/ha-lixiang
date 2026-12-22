@@ -4,6 +4,18 @@
 
 ---
 
+## [1.8.6] — 2026-12-23
+
+### 新增
+
+- **8797 平台（`hmi_platform == "1"`）启用 LiMesh 后全部车控走 LiMesh**（PR #175）：
+  该平台 HTTP 通道对所有车控返回 2001（实测）→ 不再按 `_JOB_CHANNEL_COMMANDS` 分流，
+  启用 LiMesh 后锁车/空调/车窗/尾门等全部走 LiMesh（默认 vehCtrlJobList 路由，SS4）。
+  `hmi_platform != "1"` 的平台（如 L6 的 6）行为不变。**i6 车主实车验证通过**。
+  - 判据：`_last_vss` 的 `hu_diag`（`Vehicle.HU.Diag.Hpcm`）→ `hmi_platform`
+
+---
+
 ## [1.8.5] — 2026-12-22
 
 ### 新增
