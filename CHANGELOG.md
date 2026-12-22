@@ -4,6 +4,34 @@
 
 ---
 
+## [1.8.5] — 2026-12-22
+
+### 新增
+
+- **X 系启用 LiMesh 后「开始充电 / 停止充电」按钮**（PR #172）：
+  `button.li_xiang_l6_kai_shi_chong_dian` / `..._ting_zhi_chong_dian`
+  （`remote_charge_control` + `controlType="0"` + `statusControlRequest` 1/0）。
+  仅非 M 系且启用 LiMesh 时创建。
+- **场景模式控制**（PR #173 + #174）：启用 LiMesh 且车型支持 `remoteSceneMode` 时
+  创建 `select.li_xiang_l6_chang_jing_mo_shi`（**露营 / 洗车 / 离车不下电 / 宠物 / 关闭**）
+  与 `button.li_xiang_l6_chong_wu_tui_chu_bing_bi_suo`（宠物退出并闭锁）。
+  - 走 JOB：`open` / `quit` / `quit_lock` + `{timestamp, sceneMode}` →
+    `mob.metaJobService.sceneModeCtrl`
+  - **SS3 形态**（平铺 + VAT `token`，对齐 App `hmi_platform=6` 的 L6 行为）
+  - `3029 VEHICLE_SUCCESS_XMODE_PROGRESSING` 视为进行中，继续等 `done`
+  - VSS `Vehicle.CarSettings.SceneMode.ModeState` 直接是场景编号（0=未设置、3=露营…），
+    select 按号显示当前模式
+  - 实车（L6，充电中）验证：露营/宠物 开启与退出、宠物退出并闭锁 均成功
+  - 「小憩(2)」L6 车端返回 301「未知的模式」→ 不在选项中
+
+### 修复
+
+- `LiMesh` 车辆拒绝原因显示（进入 1.8.3 之前的累积说明见各版本）
+- 文档：README 恢复 QQ 群与赞助二维码（PR #169）、同步功能/服务表（PR #170）、
+  纠正 LiNdn 长连接状态（PR #171）
+
+---
+
 ## [1.8.4] — 2026-12-21
 
 ### 修复
