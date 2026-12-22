@@ -349,14 +349,15 @@ class LiCarSceneModeSelect(CoordinatorEntity, SelectEntity):
         mode_state = self._vss(self._STATE_KEY)
         if mode_state is None:
             return None
-        if mode_state == 0:
+        # ★ 2026-12-23 实车采样（L6）：
+        #     open 3 → ModeState=3（露营）
+        #     quit 3 → ModeState=1（等待 VSS 刷新后，稳定为 1 —— 不是 0）
+        #   ⇒ 1 与 0 都表示「无场景模式」（1 是退出后的默认值）→ 显示「关闭」。
+        if mode_state in (0, 1):
             return SCENE_OFF
         option = _SCENE_VALUE_TO_OPTION.get(str(mode_state))
         if option is not None:
             return option
-        # 未知数值（如 1）：若有刚设置的记忆则用它（VSS 尚未刷新）
-        if self._remembered is not None and _t.monotonic() < self._remembered_until:
-            return self._remembered
         return None
 
     @property
@@ -382,6 +383,9 @@ class LiCarSceneModeSelect(CoordinatorEntity, SelectEntity):
         now_ms = int(_t.time() * 1000)
         if option == SCENE_OFF:
             cur = self.current_option
+            if cur == SCENE_OFF:
+                # 已经在「关闭」（ModeState 0/1）→ 无操作
+                return
             scene = SCENE_MODES.get(cur or "")
             if scene is None:
                 raise HomeAssistantError("无法确定当前场景模式，未发送")
