@@ -608,7 +608,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         li_api.configure_mesh(
             MeshControl(mesh_path, vin or "", gateway,
                         token_getter=lambda: li_api._main_bearer,
-                        refresh_main=_refresh_main_bearer),
+                        refresh_main=_refresh_main_bearer,
+                        vat_getter=lambda: li_api._get_vat_token()),
             entry,
         )
         entry.async_on_unload(li_api.disable_mesh_session)

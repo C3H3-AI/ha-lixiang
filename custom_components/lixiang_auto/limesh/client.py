@@ -60,18 +60,43 @@ def extra_route(key, data):
     return None
 
 
-def create_job(auth, key, data, source, node):
+# 场景模式（App：remoteVehScene / closePetModeAndLock）：job 的 create 参数为
+# **平铺**结构 {cmdKey, expireAt, timestamp, sceneMode, sign, payload}（无 cmdData 包裹）——
+# 与 App 历史记录一致（App 在 hmi_platform=6 上另加 token，但那与 SS4 的 sign/payload 并存）。
+_FLAT_JOB_KEYS = frozenset({"open", "quit", "quit_lock"})
+
+
+def create_job(auth, key, data, source, node, vat_token="") -> tuple:
     now = int(time.time() * 1000)
     job = f"{key}_{now}{uuid.uuid4().hex[:2]}"
     params = dict(sorted((data or {}).items()))
     route = extra_route(key, data)
     ttl = 120000 if route == "mobileVehSvm" else 40000
     payload = {"exp": now + ttl, "rnd": job, "csn": auth["csn"], "uid": auth["uid"]}
-    signed = {
-        "cmdData": params,
-        "cmdKey": key,
-        "payload": dict(sorted(payload.items())),
-    }
+    if key in _FLAT_JOB_KEYS and vat_token:
+        # SS3（App 在 hmi_platform != "1" 的 X 系，如 L6）：平铺 + token（VAT），无 sign/payload。
+        # App 历史 create：{cmdKey, expireAt, timestamp, sceneMode, token}
+        initial = {
+            **params,
+            "cmdKey": key,
+            "expireAt": now + 30000,
+            "token": vat_token,
+        }
+        change = [job, ["create", job, initial, now + ttl, ttl, False]]
+        return job, [["_jobList_", change], now, source, node]
+    if key in _FLAT_JOB_KEYS:
+        # 平铺：params（timestamp/sceneMode）与 cmdKey 同级，不包在 cmdData 里
+        signed = {
+            **params,
+            "cmdKey": key,
+            "payload": dict(sorted(payload.items())),
+        }
+    else:
+        signed = {
+            "cmdData": params,
+            "cmdKey": key,
+            "payload": dict(sorted(payload.items())),
+        }
     timing = {}
     if is_limit(key, data) or route == "charging":
         timing = {"timestamp": now, "expiresIn": 40}
@@ -81,14 +106,24 @@ def create_job(auth, key, data, source, node):
     ).encode()
     signature = auth["key"].sign(raw, ec.ECDSA(hashes.SHA256()))
     expiry = {"mobileVehSvm": 180000, "sentinelModeSetting": 70000}
-    initial = {
-        "cmdKey": key,
-        "expireAt": now + expiry.get(route, 40000 if timing else 30000),
-        **timing,
-        "cmdData": params,
-        "sign": base64.b64encode(signature).decode(),
-        "payload": payload,
-    }
+    if key in _FLAT_JOB_KEYS:
+        initial = {
+            **params,
+            "cmdKey": key,
+            "expireAt": now + expiry.get(route, 30000),
+            **timing,
+            "sign": base64.b64encode(signature).decode(),
+            "payload": payload,
+        }
+    else:
+        initial = {
+            "cmdKey": key,
+            "expireAt": now + expiry.get(route, 40000 if timing else 30000),
+            **timing,
+            "cmdData": params,
+            "sign": base64.b64encode(signature).decode(),
+            "payload": payload,
+        }
     change = [job, ["create", job, initial, now + ttl, ttl, False]]
     return job, [["_jobList_", change], now, source, node]
 
@@ -111,6 +146,12 @@ def result(updates, job):
                     code = part["code"]
                     if str(code) == "0" and part.get("success") is True:
                         return True
+                    # ★ 2026-12-22：场景模式（xmode）progress 事件码 3029
+                    #   "VEHICLE_SUCCESS_XMODE_PROGRESSING" = 还在执行中（App 的
+                    #   history 全是 progress(3029) 之后才来 done(code=0 SUCCESS)）→
+                    #   继续等 done，不要当失败。
+                    if str(code) == "3029":
+                        continue
                     if str(code) != "0" or part.get("success") is False:
                         safe = (
                             int(code)
@@ -126,11 +167,14 @@ def result(updates, job):
 
 
 class MeshControl:
-    def __init__(self, path, vin, gateway=None, token_getter=None, refresh_main=None):
+    def __init__(self, path, vin, gateway=None, token_getter=None, refresh_main=None,
+                 vat_getter=None):
         self.gateway = gateway
         self.path = path
         self.vin = vin
         self.lock = Lock()
+        # 场景模式等 SS3 命令：job 用 VAT token（token 平铺）而不是 SS4 的 sign/payload。
+        self._vat_getter = vat_getter
         # 动态 token 来源：vss_token 用当前的主 Bearer，而不是授权时保存的
         # 快照（主 Bearer 会过期 → id.lixiang.com 返回 login_required）。
         self._token_getter = token_getter
@@ -214,7 +258,13 @@ class MeshControl:
             with self._channel(deadline, auth, token, charging, route, check) as (relay, pending):
                 stage = "任务准备"
                 remaining(deadline)
-                job, update = create_job(auth, key, data, relay.src, relay.node)
+                vat = ""
+                if key in _FLAT_JOB_KEYS and self._vat_getter is not None:
+                    try:
+                        vat = self._vat_getter() or ""
+                    except Exception:
+                        vat = ""
+                job, update = create_job(auth, key, data, relay.src, relay.node, vat)
                 check()
                 if (
                     self.path.stat().st_ino != identity.st_ino
