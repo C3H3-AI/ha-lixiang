@@ -235,3 +235,44 @@ def test_m_series_priority_after_poll(li_api, coordinator_cls):
     api._send_command_via_rvc.assert_called_once()
     api._mesh_command.assert_not_called()
     api.send_command_raw.assert_not_called()
+
+
+# ---------------------------------------------------------------------------
+# 2026-12-23 复核改动（#178 合并后自己修）
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("raw,expect", [
+    ("6", "6"), (6, "6"), ("1", "1"), (" 6 ", "6"),
+    ("6.0", "6"), (1.0, "1"), ("", ""), (None, ""), ("abc", ""),
+])
+def test_platform_from_vss_tolerant(li_api, raw, expect):
+    """hmi_platform 解析容错：字符串/数字/"6.0"/带空白；非数字→""。"""
+    vss = {"hu_diag": {"value": json.dumps({"hmi_platform": raw})}}
+    assert li_api.LiApiClient._platform_from_vss(vss) == expect
+
+
+def test_mesh_all_commands_public_and_alias(li_api):
+    """公开方法 mesh_all_commands 与旧内部名 _mesh_all_commands 一致。"""
+    api = _api(li_api, "1", True)
+    assert api.mesh_all_commands() is True
+    assert api._mesh_all_commands() is True
+    api6 = _api(li_api, "6", True)
+    assert api6.mesh_all_commands() is False
+
+
+def test_command_error_submitted_passthrough(li_api):
+    """submitted 标志：LiCommandError 默认 None；label_command_error 保留它。"""
+    e = li_api.LiCommandError("x")
+    assert e.submitted is None
+    e2 = li_api.LiCommandError("x", submitted=True)
+    assert e2.submitted is True
+    labeled = li_api.label_command_error("空调控制", e2)
+    assert labeled.submitted is True
+    assert "空调控制" in str(labeled)
+
+
+def test_control_error_submitted_flag():
+    """limesh.client.ControlError 记录 submitted（已提交未知 / 未发送）。"""
+    from lixiang_auto.limesh import client as C
+    assert C.ControlError("x").submitted is None
+    assert C.ControlError("x", submitted=False).submitted is False
