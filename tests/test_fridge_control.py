@@ -25,14 +25,14 @@ def fridge(li_api, monkeypatch):
     monkeypatch.setitem(sys.modules, "homeassistant.components.climate", SimpleNamespace(
         ClimateEntity=type("Climate", (), {}),
         ClimateEntityFeature=SimpleNamespace(TARGET_TEMPERATURE=1, TURN_ON=2, TURN_OFF=4, PRESET_MODE=8),
-        HVACMode=SimpleNamespace(OFF="off", AUTO="auto"),
+        HVACMode=SimpleNamespace(OFF="off", AUTO="auto", COOL="cool", HEAT="heat"),
     ))
     monkeypatch.setattr(coordinator_base, "CoordinatorEntity", type("Coordinator", (), {"__init__": init}))
     return importlib.import_module("lixiang_auto.fridge")
 
 
-@pytest.mark.parametrize("platform, mesh", [("1", True), ("6", False)])
-def test_fridge_actions(fridge, li_api, platform, mesh):
+def test_fridge_actions(fridge, li_api):
+    platform, mesh = "1", True
     api = _api(li_api, platform, True)
     if not mesh:
         api._poll_result = lambda *args: {}
@@ -42,8 +42,9 @@ def test_fridge_actions(fridge, li_api, platform, mesh):
         "fridge_mode": {"value": 0 if mesh else 1},
         "fridge_cool_temp": {"value": "4294967290"},
     }})
-    assert fridge.fridge_supported({"coordinator": coordinator})
-    entity = fridge.FridgeClimate(coordinator, api, None, "TESTVIN")
+    capability = fridge.fridge_capability(coordinator, api)
+    assert capability == 2
+    entity = fridge.FridgeClimate(coordinator, api, None, "TESTVIN", capability=capability)
     assert entity.hvac_mode == "auto"
     assert entity.preset_mode == "冷冻" and entity.target_temperature == -6
     actions = [
@@ -85,3 +86,50 @@ def test_fridge_actions(fridge, li_api, platform, mesh):
             asyncio.run(action)
     api._mesh_command.assert_not_called()
     api.send_command_raw.assert_not_called()
+
+
+@pytest.mark.parametrize(("hardware", "config", "platform", "expected"), [
+    ("0", {"vehRefrigerator": "LI1"}, "1", 0),
+    ("2", {"vehRefrigerator": "LI1"}, "1", 0),
+    (None, '{"vehRefrigerator":"LI1"}', "6", 1),
+    (None, {"vehRefrigerator": "LI1"}, "1", 2),
+    (None, {"vehRefrigerator": "LI2"}, "1", 0),
+    ("1", None, None, 0),
+])
+def test_fridge_capability(fridge, li_api, hardware, config, platform, expected):
+    api = _api(li_api, platform, True)
+    vss = {"config_code": {"value": config}}
+    if hardware is not None:
+        vss["hu_diag"] = {"value": {"hc_car_refrigeratory": hardware}}
+    assert fridge.fridge_capability(SimpleNamespace(data={"vss": vss}), api) == expected
+
+
+def test_legacy_fridge_strategy(fridge, li_api):
+    api = _api(li_api, "6", True)
+    api._poll_result = lambda *args: {}
+    coordinator = SimpleNamespace(async_request_refresh=AsyncMock(), data={"vss": {
+        "hu_diag": {"value": {"hc_car_refrigeratory": "1"}},
+        "fridge_status": {"value": 1},
+        "fridge_mode": {"value": 1},
+        "fridge_cool_temp": {"value": 4},
+        "fridge_heat_temp": {"value": 9},
+    }})
+    assert fridge.fridge_capability(coordinator, api) == 1
+    entity = fridge.FridgeClimate(coordinator, api, None, "TESTVIN", capability=1)
+    assert entity.hvac_mode == "cool"
+    assert (entity.min_temp, entity.max_temp, entity.target_temperature) == (0, 7, 3)
+    assert entity.preset_mode is None and entity._attr_preset_modes == []
+    for action in (entity.async_set_temperature(temperature=-2), entity.async_set_preset_mode("冷藏")):
+        with pytest.raises(fridge.HomeAssistantError):
+            asyncio.run(action)
+    api.send_command_raw.assert_not_called()
+    asyncio.run(entity.async_set_temperature(temperature=3))
+    assert api.send_command_raw.call_args.args[1] == {"frgCtrlType": "frgClTmp", "frgCtrlValue": "3"}
+    asyncio.run(entity.async_set_hvac_mode("heat"))
+    assert api.send_command_raw.call_args.args[1] == {"frgCtrlType": "frgModeState", "frgCtrlValue": "HEAT"}
+    coordinator.data["vss"]["fridge_mode"]["value"] = 2
+    assert (entity.min_temp, entity.max_temp, entity.target_temperature) == (35, 50, 38)
+    asyncio.run(entity.async_set_temperature(temperature=42))
+    assert api.send_command_raw.call_args.args[1] == {"frgCtrlType": "frgHtTmp", "frgCtrlValue": "42"}
+    api._mesh_command.assert_not_called()
+    assert coordinator.async_request_refresh.await_count == 3
