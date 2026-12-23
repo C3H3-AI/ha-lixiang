@@ -4,6 +4,28 @@
 
 ---
 
+## [1.8.9] — 2026-12-23
+
+### 修复
+
+- **8797 平台（`hmi_platform == "1"`）的 LiMesh 分流真正生效**（PR #178）：
+  - 正常 VSS 轮询路径补 `set_last_vss`（此前只在 M 系分支回填 → X 系 `_hmi_platform()` 恒为空，
+    「8797 全走 LiMesh」实际不生效）
+  - `hmi_platform` 缓存：某轮缺 Hpcm 时保留上一次有效值
+- **8797 车型 LiMesh 空调参数**（PR #178，作者 8797 实车验证）：
+  开机 `acCtrlType=frtACAUTOSw`（`acCountdownTimer=30`）；独立调温 `setACTemp`；
+  回执未知时回读 VSS 开关状态确认（避免重复发送）
+
+### 重构
+
+- PR #178 复核修正（PR #180）：
+  - LiMesh 错误加结构化 `submitted` 标志（已提交回执未知 / 未发送），climate 回读确认不再靠消息字符串
+  - `li_api.mesh_all_commands()` 公开（`_mesh_all_commands` 保留兼容）
+  - `_platform_from_vss` 容错 `"6.0"` / 数字 / 空白
+  - mesh 调温分支补乐观温度（UI 立即显示新设定）
+
+---
+
 ## [1.8.8] — 2026-12-23
 
 ### 修复
