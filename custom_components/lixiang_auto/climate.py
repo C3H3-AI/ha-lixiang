@@ -91,7 +91,13 @@ async def async_setup_entry(
     if li_api is None:
         _LOGGER.warning("无密码登录凭据，跳过 climate 实体")
         return
-    async_add_entities([LiCarClimate(coordinator, li_api, device_info, vin)])
+    from .fridge import FridgeClimate, fridge_capability
+
+    entities = [LiCarClimate(coordinator, li_api, device_info, vin)]
+    capability = fridge_capability(coordinator, li_api)
+    if capability:
+        entities.append(FridgeClimate(coordinator, li_api, device_info, vin, capability=capability))
+    async_add_entities(entities)
 
 
 class LiCarClimate(CoordinatorEntity, ClimateEntity):

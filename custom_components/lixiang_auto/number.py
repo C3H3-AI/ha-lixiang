@@ -1,46 +1,15 @@
-"""理想汽车数值设置实体（number 平台）.
-
-功能（仅保留已实测命令）:
-  - 空调设定温度: remoteVehACSmartControl
-      {"acCtrlValue":"ON","acCtrlType":"frtACSw","acCountdownTimer":"15",
-       "acCtrlTemp":<16-30>}     ← acCtrlTemp 必须是 Number, 不能 str()
-
-★ 旧实现用 remote_ac_temp_adjust + {"temperature":..} 是错的（APK 枚举值），
-  已修正为真实的 remoteVehACSmartControl + acCtrlTemp。
-
-充电上限（charge_limit）启用 LiMesh 时按车型和 OTA 判断，回读车辆信号确认。
-以下限制适用于普通 HTTP cmd/send 通道：
-  本节此前写「充电上限已移除，只作为 sensor 只读展示」，
-  与实现不符 —— 下面 async_setup_entry 里它一直是一个
-  【完整可写】的 LiCarNumber(cmd_key=CMD_CHARGE, ...)。
-  现按真实行为更正：
-
-    · 实体【保留】（用户可能已用它的状态做自动化，遵循"只增不删"）
-    · cmdData 参数是正确的（见 docs/接口参数清单.md），不需要改
-    · 但 cmdKey=remote_charge_control 走理想 App 的 LiNdn（JOB）长连接，
-      HTTP cmd/send 不支持 → 必然 resultCode=2009
-    · 因此：extra_state_attributes 标注只读原因；
-      写入时由 li_api 在【发送前】抛 LiChannelNotSupported，
-      用户看到「充电走 LiNdn 通道，当前版本不支持控制」而非「执行失败」
-
-⚡ 已验证可用的：空调设定温度（remoteVehACSmartControl）。
-
-状态读取: VSS 实时信号 ac_set_temp (Vehicle.Cabin.AC.SetTemp)
-
-⚠️ 写入会真实作用于车辆。
-"""
+"""理想汽车充电上限实体，空调设定温度由 climate 平台提供。"""
 
 from __future__ import annotations
 
 import logging
 
 from homeassistant.components.number import (
-    NumberDeviceClass,
     NumberEntity,
     NumberMode,
 )
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.const import PERCENTAGE, UnitOfTemperature
+from homeassistant.const import PERCENTAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
@@ -80,8 +49,6 @@ from .li_api import LiApiError  # noqa: E402,F401
 #     过长：服务端真实变化被掩盖过久）
 OPTIMISTIC_TTL = 150.0
 
-AC_MIN_TEMP = 16
-AC_MAX_TEMP = 30
 
 
 async def async_setup_entry(
@@ -126,15 +93,6 @@ async def async_setup_entry(
     _charge_sync = "set_charge_threshold" if _is_m else None
 
     async_add_entities([
-        LiCarNumber(
-            coordinator, li_api, device_info, vin,
-            suffix="ac_set_temp", name="空调设定温度",
-            icon="mdi:thermostat", state_key="ac_set_temp",
-            cmd_key=CMD_AC, data_builder=_ac_temp_payload,
-            minimum=AC_MIN_TEMP, maximum=AC_MAX_TEMP, step=1,
-            unit=UnitOfTemperature.CELSIUS,
-            device_class=NumberDeviceClass.TEMPERATURE,
-        ),
         # ★ 2026-09-24 新增：充电上限
         #   App 命令：controlType='1', chargingLimit
         # ★ 2026-10-12 改：写入改走 App 的**同步 REST API**。
