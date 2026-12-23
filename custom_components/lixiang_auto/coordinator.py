@@ -848,6 +848,8 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                             _LOGGER.debug("派生信号 %s 计算失败: %s", _k, _err)
 
                 data["vss_polled_at"] = vss.get("polled_at")
+                # 普通 VSS 成功路径也要回填，供车控按本车 Hpcm 选择通道。
+                self.li_api.set_last_vss(data["vss"])
 
                 # ★ 2026-09-29 数据驱动的车型门控（见 __init__ 里的说明）
                 #   本批至少要拿到一些数据才计数；整批为空视为车辆离线/休眠。

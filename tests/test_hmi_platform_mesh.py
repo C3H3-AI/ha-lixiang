@@ -7,11 +7,12 @@
 from __future__ import annotations
 
 import importlib.util
+import asyncio
 import json
 import sys
 import types
 from pathlib import Path
-from unittest.mock import MagicMock
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
@@ -136,3 +137,101 @@ def test_hmi_platform_detection(li_api):
     assert _api(li_api, "1", True)._hmi_platform() == "1"
     assert _api(li_api, "1", True)._mesh_all_commands() is True
     assert _api(li_api, "6", True)._mesh_all_commands() is False
+
+
+@pytest.fixture
+def coordinator_cls(li_api, monkeypatch):
+    class Coordinator:
+        def __class_getitem__(cls, item):
+            return cls
+
+        def __init__(self, hass, *args, **kwargs):
+            self.hass = hass
+            self.data = None
+
+    ha = sys.modules["homeassistant.helpers.update_coordinator"]
+    monkeypatch.setattr(ha, "DataUpdateCoordinator", Coordinator, raising=False)
+    monkeypatch.setattr(ha, "UpdateFailed", Exception, raising=False)
+    monkeypatch.setattr(sys.modules["homeassistant.exceptions"], "ConfigEntryAuthFailed",
+                        type("AuthFailed", (Exception,), {}), raising=False)
+    spec = importlib.util.spec_from_file_location(
+        "lixiang_auto.coordinator", _INTEG / "coordinator.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.LiCarCoordinator
+
+
+def _polling_client(li_api, coordinator_cls, enabled=True):
+    api = _api(li_api, None, enabled)
+
+    async def execute(fn, *args):
+        return fn(*args)
+
+    coordinator = coordinator_cls(types.SimpleNamespace(async_add_executor_job=execute),
+                                  types.SimpleNamespace(update=AsyncMock(return_value={})), api)
+    coordinator._owner_only_skip = AsyncMock(return_value=True)
+    coordinator._async_online = AsyncMock(return_value=True)
+    return api, coordinator
+
+
+def _refresh(api, coordinator, hpcm):
+    path = "Vehicle.HU.Diag.Hpcm"
+    api.poll = lambda paths: {"vss": {path: {"value": hpcm}}
+                              if path in paths and hpcm is not None else {}}
+    coordinator.data = asyncio.run(coordinator._async_update_data())
+
+
+@pytest.mark.parametrize("platform", ["1", 1, "6", "0", None])
+def test_poll_to_command(li_api, coordinator_cls, platform):
+    api, coordinator = _polling_client(li_api, coordinator_cls)
+    _refresh(api, coordinator, json.dumps({"hmi_platform": platform}) if platform is not None else None)
+    assert api._hmi_platform() == (str(platform) if platform is not None else "")
+    for key in ("remoteVehLockControl", "remoteVehACSmartControl", "sentinelModeSetting"):
+        api.send_command(key, {}, poll=False)
+        mesh = str(platform) == "1" or key == "sentinelModeSetting"
+        assert api._mesh_command.call_count == int(mesh)
+        assert api.send_command_raw.call_count == int(not mesh)
+        api._mesh_command.reset_mock()
+        api.send_command_raw.reset_mock()
+
+
+def test_incomplete_poll_retains_platform_only(li_api, coordinator_cls):
+    api, coordinator = _polling_client(li_api, coordinator_cls)
+    _refresh(api, coordinator, {"hmi_platform": "1"})
+    for incomplete in (None, "invalid", "{}", {"other": "6"}):
+        _refresh(api, coordinator, incomplete)
+        assert api._last_vss == coordinator.data["vss"]
+        assert api._mesh_all_commands()
+    _refresh(api, coordinator, {"hmi_platform": "6"})
+    assert api._hmi_platform() == "6"
+    assert not api._mesh_all_commands()
+
+
+def test_poll_mesh_disabled(li_api, coordinator_cls):
+    api, coordinator = _polling_client(li_api, coordinator_cls, False)
+    _refresh(api, coordinator, {"hmi_platform": "1"})
+    with pytest.raises(li_api.LiChannelNotSupported):
+        api.send_command("remoteVehLockControl", {}, poll=False)
+    api.send_command_raw.assert_not_called()
+    api._mesh_command.assert_not_called()
+
+
+def test_offline_keeps_last_platform(li_api, coordinator_cls):
+    api, coordinator = _polling_client(li_api, coordinator_cls)
+    _refresh(api, coordinator, {"hmi_platform": "1"})
+    coordinator._async_online.return_value = False
+    _refresh(api, coordinator, None)
+    api.send_command("remoteVehACSmartControl", {}, poll=False)
+    api._mesh_command.assert_called_once()
+    api.send_command_raw.assert_not_called()
+
+
+def test_m_series_priority_after_poll(li_api, coordinator_cls):
+    api, coordinator = _polling_client(li_api, coordinator_cls)
+    _refresh(api, coordinator, {"hmi_platform": "1"})
+    api._use_send_command_channel.return_value = True
+    api._send_command_via_rvc = MagicMock()
+    api.send_command("sentinelModeSetting", {}, poll=False)
+    api._send_command_via_rvc.assert_called_once()
+    api._mesh_command.assert_not_called()
+    api.send_command_raw.assert_not_called()

@@ -278,6 +278,14 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
         if temp is None:
             return
         temp = max(MIN_TEMP, min(MAX_TEMP, float(temp)))
+        if self._uses_limesh_ac():
+            await self._dispatch({
+                "acCtrlType": "setACTemp",
+                "acCtrlValue": "OFF",
+                "acCountdownTimer": 30,
+                "acCtrlTemp": _temp_as_number(temp),
+            })
+            return
         self._optimistic_temp = temp
         import time as _t2
         self._optimistic_until = _t2.monotonic() + OPTIMISTIC_TTL
@@ -288,11 +296,15 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
             return
         await self._send_ac_on(temp, mode=self._optimistic_mode)
 
+    def _uses_limesh_ac(self) -> bool:
+        return self._api.mesh_enabled and self._api._mesh_all_commands()
+
     async def _send_ac_on(self, temp: float, mode: HVACMode | None = None) -> None:
+        mesh = self._uses_limesh_ac()
         cmd_data = {
             "acCtrlValue": "ON",
-            "acCtrlType": AC_TYPE_FRONT,
-            "acCountdownTimer": AC_COUNTDOWN,
+            "acCtrlType": "frtACAUTOSw" if mesh else AC_TYPE_FRONT,
+            "acCountdownTimer": 30 if mesh else AC_COUNTDOWN,
             # ★ 必须是 Number, 不能 str()
             "acCtrlTemp": _temp_as_number(temp),
         }
@@ -304,21 +316,52 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
         self._optimistic_until = _t3.monotonic() + OPTIMISTIC_TTL
 
     async def _dispatch(self, cmd_data: dict) -> None:
+        from .li_api import LiCommandError, label_command_error
+
+        before = self._ac_switch_sample()
         try:
             res = await self.hass.async_add_executor_job(
                 self._api.send_command, CMD_AC, cmd_data)
             self._last_result = res
             _LOGGER.info("空调控制 %s 已执行: %s", cmd_data, res)
         except Exception as err:  # noqa: BLE001
+            if (
+                isinstance(err, LiCommandError)
+                and "LiMesh 执行结果未知" in str(err)
+                and cmd_data["acCtrlType"] in (AC_TYPE_FRONT, "frtACAUTOSw")
+                and await self._confirm_ac_switch(before, cmd_data["acCtrlValue"] == "ON")
+            ):
+                self._last_result = {"ok": True, "msg": "车辆状态回读已确认"}
+                self.async_write_ha_state()
+                return
             _LOGGER.error("空调控制 %s 失败: %s", cmd_data, err)
             # 下发失败 → 回滚乐观状态, 避免 UI 显示假成功
             self._optimistic_on = None
             self._optimistic_mode = None
             # ★ 2026-10-12：补上「是哪个部件」（见 li_api.label_command_error）
-            from .li_api import label_command_error as _label
-            raise _label(getattr(self, "_attr_name", None) or "空调控制", err) from err
+            raise label_command_error(getattr(self, "_attr_name", None) or "空调控制", err) from err
         self.async_write_ha_state()
         await self.coordinator.async_request_refresh()
+
+    def _ac_switch_sample(self) -> tuple[bool | None, str]:
+        signal = ((self.coordinator.data or {}).get("vss") or {}).get(KEY_AC_ON) or {}
+        value = str(signal.get("value")).strip().upper()
+        if value in ("1", "1.0", "ON", "TRUE"):
+            return True, signal.get("ts") or ""
+        if value in ("0", "0.0", "OFF", "FALSE"):
+            return False, signal.get("ts") or ""
+        return None, ""
+
+    async def _confirm_ac_switch(self, before: tuple[bool | None, str], expected: bool) -> bool:
+        if before[0] is not (not expected) or not before[1]:
+            return False
+        try:
+            await self.coordinator.async_request_refresh()
+        except Exception:  # noqa: BLE001
+            _LOGGER.debug("空调回执未确认，状态回读异常", exc_info=True)
+            return False
+        state, timestamp = self._ac_switch_sample()
+        return self.coordinator.last_update_success and state is expected and timestamp > before[1]
 
 
 def _temp_as_number(temp: float) -> int | float:

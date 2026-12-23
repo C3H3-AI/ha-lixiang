@@ -923,6 +923,7 @@ class LiApiClient:
         #   "读当前模式/时间 → 只改开关位" 的同步写接口使用
         #   （否则会把用户已设的预约时间清空）。
         self._last_vss: dict = {}
+        self._last_hmi_platform = ""
         # ★ 2026-10-19：最近一帧 real-time-state（M 系车型指纹来源）
         self._last_rts: dict = {}
         # ★ 主 Bearer（PAKE 登录后的 access_token）—— travel 等接口需要（App 抓包 x-chj-token = APP-xxx）
@@ -1082,6 +1083,10 @@ class LiApiClient:
     def set_last_vss(self, vss: dict | None) -> None:
         """coordinator 每轮轮询后回填最近一帧信号（供同步写接口读当前值）。"""
         self._last_vss = vss or {}
+        # 同一车辆的部分轮询可能缺少 Hpcm。只保留已知平台，其他信号不跨帧合并。
+        platform = self._platform_from_vss(self._last_vss)
+        if platform:
+            self._last_hmi_platform = platform
 
     def _hmi_platform(self) -> str:
         """本车 HMI 平台代号（Hpcm.hmi_platform；取不到 → ""）。
@@ -1091,17 +1096,22 @@ class LiApiClient:
           不能再按 _JOB_CHANNEL_COMMANDS 分流（这是 App 前台/后台之外的
           平台差异）。
         """
+        return (getattr(self, "_last_hmi_platform", "")
+                or self._platform_from_vss(getattr(self, "_last_vss", None) or {}))
+
+    @staticmethod
+    def _platform_from_vss(vss: dict) -> str:
         from .vehicle_hpcm import parse_hpcm_value
 
-        vss = getattr(self, "_last_vss", None) or {}
         for k in ("hu_diag", "Vehicle.HU.Diag.Hpcm", "/Vehicle.HU.Diag.Hpcm", "hpcm"):
             sig = vss.get(k)
             if sig is None:
                 continue
             val = sig.get("value") if isinstance(sig, dict) else sig
             hpcm = parse_hpcm_value(val)
-            if hpcm.available:
-                return str(hpcm.hmi_platform or "")
+            platform = hpcm.get("hmi_platform")
+            if platform is not None and str(platform).strip().isdigit():
+                return str(platform).strip()
         return ""
 
     def _mesh_all_commands(self) -> bool:
