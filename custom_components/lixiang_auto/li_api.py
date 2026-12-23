@@ -635,7 +635,18 @@ def _is_job_channel_command(command_key: str) -> bool:
 #:   实体在 extra_state_attributes 里暴露它，并在写入时抛出，保证
 #:   「用户看到的提示」与「实际抛出的错误」逐字一致。
 #:   （文案须保留 "LiNdn" 与 "不支持" 关键词 —— 有测试断言。）
-JOB_CHANNEL_NOTICE = "该命令走理想 App 的 LiNdn（JOB）通道，当前版本不支持控制"
+JOB_CHANNEL_NOTICE = (
+    "该命令走理想 App 的 LiNdn（JOB）通道 —— 请在集成选项把「车控方式」设为 "
+    "LiMesh 后使用（未启用 LiMesh 时 HTTP 通道不支持该命令）"
+)
+
+#: 8797 平台（hmi_platform == "1"）未启用 LiMesh 时的提示。
+#: 该平台 HTTP cmd/send 对所有车控都返回 2001（实测）→ 必须启用 LiMesh。
+HMI_PLATFORM_1_NOTICE = (
+    "8797 平台（hmi_platform=1）的车控必须启用 LiMesh：请打开集成选项，"
+    "把「车控方式」选择为 LiMesh —— 该平台 HTTP 通道对所有车控都会返回 2001。"
+    "状态读取不受影响"
+)
 
 #: 属性名（中文，便于用户在 HA 开发者工具里直接读懂）
 JOB_CHANNEL_REASON_ATTR = "只读原因"
@@ -676,9 +687,7 @@ def ensure_job_channel_supported(command_key: str) -> None:
     if not _is_job_channel_command(command_key):
         return
     raise LiChannelNotSupported(
-        f"「{command_key}」{JOB_CHANNEL_NOTICE}。"
-        f"这是已知限制：该命令走理想 App 的 LiNdn（JOB）长连接，"
-        f"HTTP 车控接口（cmd/send）不支持。状态读取不受影响，仍可正常查看。",
+        f"「{command_key}」{JOB_CHANNEL_NOTICE}。状态读取不受影响，仍可正常查看。",
         result_code=2009, push_state=PUSH_STATE_FAILED,
     )
 
@@ -3248,6 +3257,14 @@ class LiApiClient:
         if self.mesh_enabled and (
                 _is_job_channel_command(command_key) or self._mesh_all_commands()):
             return self._mesh_command(command_key, command_data, poll, timeout, _ticket)
+
+        # ★ 2026-12-23：8797 平台（hmi_platform == "1"）但未启用 LiMesh →
+        #   直接给明确提示（HTTP 对所有车控 2001，走下去只会是含糊的失败）。
+        if not self.mesh_enabled and self._mesh_all_commands():
+            raise LiChannelNotSupported(
+                f"「{command_key}」{HMI_PLATFORM_1_NOTICE}",
+                result_code=2001, push_state=PUSH_STATE_FAILED,
+            )
 
         if wake:
             try:

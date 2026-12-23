@@ -110,15 +110,24 @@ def test_hmi_platform_6_only_job_mesh(li_api):
     api.send_command_raw.assert_called_once()
 
 
-def test_hmi_platform_1_mesh_off_http(li_api):
-    """未启用 LiMesh → 仍走原 HTTP（不改通道）。"""
+def test_hmi_platform_1_mesh_off_prompt(li_api):
+    """8797（hmi_platform=="1"）但未启用 LiMesh → 明确提示（不发 HTTP 2001）。"""
     api = _api(li_api, "1", False)
-    try:
+    with pytest.raises(li_api.LiChannelNotSupported) as ei:
         api.send_command("remoteVehLockControl", {"lockSw": "1"})
-    except Exception:  # noqa: BLE001
-        pass
+    assert li_api.HMI_PLATFORM_1_NOTICE in str(ei.value)
+    assert "LiMesh" in str(ei.value) and "2001" in str(ei.value)
     api._mesh_command.assert_not_called()
-    api.send_command_raw.assert_called_once()
+    api.send_command_raw.assert_not_called()
+
+
+def test_job_command_notice_mentions_limesh(li_api):
+    """JOB 命令未启用 LiMesh → 提示引导启用 LiMesh（而非「当前版本不支持」）。"""
+    with pytest.raises(li_api.LiChannelNotSupported) as ei:
+        li_api.ensure_job_channel_supported("sentinelModeSetting")
+    msg = str(ei.value)
+    assert "LiMesh" in msg and "LiNdn" in msg and "不支持" in msg
+    assert "LiMesh" in li_api.JOB_CHANNEL_NOTICE
 
 
 def test_hmi_platform_detection(li_api):
