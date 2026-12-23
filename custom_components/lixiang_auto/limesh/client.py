@@ -23,12 +23,18 @@ class _SyncFailure(Exception):
 
 
 class ControlError(Exception):
-    def __init__(self, message, code=None, detail=""):
+    def __init__(self, message, code=None, detail="", submitted=None):
         super().__init__(message)
         self.code = code
         # 车辆返回的原因（如「车辆已启动，不支持远程拍照」）——不进入 str()，
         # 由展示层决定怎么用（测试断言 str(err) 不含服务端 msg）。
         self.detail = detail
+        # ★ 2026-12-23：命令是否【已提交】到车辆：
+        #   True  = 已发出，但回执未确认（车辆可能已执行）
+        #   False = 未发送（连接/授权/等待超时，车没收到）
+        #   None  = 未分类（其它错误）
+        # 用于展示层做「回读确认」（不再靠 message 字符串匹配）。
+        self.submitted = submitted
 
 
 def is_limit(key, data):
@@ -305,10 +311,12 @@ class MeshControl:
             _LOGGER.warning("LiMesh 执行失败: %s", type(err).__name__)
             if submitted:
                 raise ControlError(
-                    "LiMesh 执行结果未知，请核对车辆状态，未自动重试"
+                    "LiMesh 执行结果未知，请核对车辆状态，未自动重试",
+                    submitted=True,
                 ) from None
             raise ControlError(
-                "LiMesh 未发送，请检查连接和授权。手机退出登录后需重新授权。"
+                "LiMesh 未发送，请检查连接和授权。手机退出登录后需重新授权。",
+                submitted=False,
             ) from None
         finally:
             self.lock.release()

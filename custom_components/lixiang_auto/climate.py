@@ -285,6 +285,12 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
                 "acCountdownTimer": 30,
                 "acCtrlTemp": _temp_as_number(temp),
             })
+            # ★ 2026-12-23：与 HTTP 路径一致，给乐观温度（立刻在 UI 显示新设定，
+            #   VSS 回来后自动让位）。之前 mesh 分支没设 → 设完要等 ~60s 轮询才变。
+            self._optimistic_temp = temp
+            import time as _t4
+            self._optimistic_until = _t4.monotonic() + OPTIMISTIC_TTL
+            self.async_write_ha_state()
             return
         self._optimistic_temp = temp
         import time as _t2
@@ -297,7 +303,15 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
         await self._send_ac_on(temp, mode=self._optimistic_mode)
 
     def _uses_limesh_ac(self) -> bool:
-        return self._api.mesh_enabled and self._api._mesh_all_commands()
+        """是否走 8797 的 LiMesh 空调参数（frtACAUTOSw / setACTemp）。
+
+        条件同 li_api 的 mesh 全走判据（hmi_platform == "1" 且启用 LiMesh）。
+        """
+        if not self._api.mesh_enabled:
+            return False
+        check = getattr(self._api, "mesh_all_commands", None) or getattr(
+            self._api, "_mesh_all_commands", None)
+        return bool(check()) if callable(check) else False
 
     async def _send_ac_on(self, temp: float, mode: HVACMode | None = None) -> None:
         mesh = self._uses_limesh_ac()
@@ -325,9 +339,14 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
             self._last_result = res
             _LOGGER.info("空调控制 %s 已执行: %s", cmd_data, res)
         except Exception as err:  # noqa: BLE001
-            if (
+            # ★ 2026-12-23：「已提交但回执未知」用结构化标志（err.submitted is True）
+            #   判断，不再依赖 message 字符串（文案一改就会静默失效）。
+            _submitted_unknown = (
                 isinstance(err, LiCommandError)
-                and "LiMesh 执行结果未知" in str(err)
+                and getattr(err, "submitted", None) is True
+            )
+            if (
+                _submitted_unknown
                 and cmd_data["acCtrlType"] in (AC_TYPE_FRONT, "frtACAUTOSw")
                 and await self._confirm_ac_switch(before, cmd_data["acCtrlValue"] == "ON")
             ):
@@ -353,7 +372,13 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
         return None, ""
 
     async def _confirm_ac_switch(self, before: tuple[bool | None, str], expected: bool) -> bool:
-        if before[0] is not (not expected) or not before[1]:
+        """回读 VSS：仅当开关状态从「相反」翻到「预期」且时间戳更新才确认成功。
+
+        before = 发命令前的 (状态, ts)。状态未知（None）或无 ts → 不确认，
+        避免把「本来就是这样」误判成命令生效。
+        """
+        before_state, before_ts = before
+        if before_state is None or before_state == expected or not before_ts:
             return False
         try:
             await self.coordinator.async_request_refresh()
@@ -361,7 +386,9 @@ class LiCarClimate(CoordinatorEntity, ClimateEntity):
             _LOGGER.debug("空调回执未确认，状态回读异常", exc_info=True)
             return False
         state, timestamp = self._ac_switch_sample()
-        return self.coordinator.last_update_success and state is expected and timestamp > before[1]
+        return (self.coordinator.last_update_success
+                and state is expected
+                and timestamp > before_ts)
 
 
 def _temp_as_number(temp: float) -> int | float:

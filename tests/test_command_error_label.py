@@ -149,9 +149,10 @@ class TestAllPlatformsLabelTheirErrors:
     def test_raises_from_original(self, fn):
         """`raise ... from err` 保留因果链，便于排查。"""
         s = _read(PKG / fn)
-        # `_label(...)` 内含嵌套括号 → 不能用 [^)]* ；逐行判断
-        lines = [l for l in s.splitlines() if "raise _label(" in l]
-        assert lines, f"{fn} 没有 raise _label(...)"
+        # `_label(...)` / `label_command_error(...)` 内含嵌套括号 → 不能用 [^)]* ；逐行判断
+        lines = [l for l in s.splitlines()
+                 if "raise _label(" in l or "raise label_command_error(" in l]
+        assert lines, f"{fn} 没有 raise _label(...) / raise label_command_error(...)"
         assert all(l.rstrip().endswith("from err") for l in lines), \
             f"{fn} 丢了 `from err`（异常链断了）: {lines}"
 
