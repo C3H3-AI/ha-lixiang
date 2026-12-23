@@ -227,6 +227,7 @@ class TestFreqEquivalence:
         "provision_finish", "maint_engine_level2",
         "seat_l_door_interference", "seat_r_door_interference",
         "fridge_reserve", "xmode", "ac_temp_color", "charge_calibration",
+        "fridge_cool_temp", "fridge_heat_temp", "fridge_mode", "fridge_status",
         "charge_here", "rear_load_mode", "ress_power_bar_color",
         "ogc_charge_current", "ogc_charge_voltage", "ogc_type",
     }
@@ -273,6 +274,10 @@ class TestFreqEquivalence:
         "Vehicle.Chassis.Tire.RRTireTemp",
     }
     MANUAL_PATHS = {
+        "Vehicle.Cabin.Fridge.CoolTempSt",
+        "Vehicle.Cabin.Fridge.HeatTempSt",
+        "Vehicle.Cabin.Fridge.ModeState",
+        "Vehicle.Cabin.Fridge.ActWorkSts",
           # ★ 2026-09-29（续航显示修正）：App 车控左上角显示的是【总续航】；
           #   另加「续航显示工况」开关。证据见 signals.py 的 SignalSpec 注释。
           #   注：CLTCWLTC 路径带 {{AccountId}} 模板，不匹配任何前缀规则。
@@ -454,6 +459,7 @@ class TestDescriptionEquivalence:
             #     ③ LiAutoXSignal.json：CLTCWLTC 描述「续航显示工况」，
             #          datatype=string, default="1", type=actuator
             "range_total_cltc", "range_total_wltc", "range_display_mode",
+            "fridge_heat_temp",
             # ★ 2026-10-18：理想ONE 专属（官方配置表差集确认，非推测）
             "charge_insulation", "charge_appointment",
             "charge_appointment_start", "charge_appointment_end",
