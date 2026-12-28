@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 from datetime import timedelta
 
@@ -54,6 +55,54 @@ _TASK_PERMANENT_CODES: tuple[str, ...] = ()
 
 #: 需要【拉长退避】的错误码（不是永久失败，只是别刷屏）
 _TASK_SLOW_CODES = ("120009",)
+
+
+_VEHICLE_ACCOUNTS_PATH = "Vehicle.Account.Cloud.VehicleAccounts"
+
+
+def _extract_owner_account_id(raw_accounts) -> str | None:
+    """从 Vehicle.Account.Cloud.VehicleAccounts 提取车主 AccountId.
+
+    典型格式：{"353...": {"role": "X01-owner", "bindAtStamp": ...},
+               "353...": {"role": "control-sharer", ...}}
+    优先返回 role 含 owner 的账号（实测车机上报的偏好值挂在车主账号下，
+    共享账号返回云端默认值 ts=0）；兜底返回首个非空账号 ID。
+    """
+    if raw_accounts in (None, ""):
+        return None
+    obj = raw_accounts
+    if isinstance(obj, str):
+        try:
+            obj = json.loads(obj)
+        except (ValueError, TypeError):
+            return None
+    if isinstance(obj, dict):
+        fallback: str | None = None
+        for aid, info in obj.items():
+            s = str(aid or "").strip()
+            if not s:
+                continue
+            if fallback is None:
+                fallback = s
+            role = str(info.get("role") or "") if isinstance(info, dict) else ""
+            if "owner" in role.lower():
+                return s
+        return fallback
+    if isinstance(obj, list):
+        fallback = None
+        for item in obj:
+            if not isinstance(item, dict):
+                continue
+            s = str(item.get("accountId") or item.get("id") or "").strip()
+            if not s:
+                continue
+            if fallback is None:
+                fallback = s
+            role = str(item.get("role") or "")
+            if "owner" in role.lower():
+                return s
+        return fallback
+    return None
 
 
 def _is_permanent_task_error(msg: str) -> bool:
@@ -167,6 +216,7 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
         self._mid_freq_cache: dict[str, dict] = {}      # route_id → 缓存
         self._low_freq_ts: dict[str, float] = {}
         self._low_freq_cache: dict[str, dict] = {}
+        self._account_id_cache: dict[str, str] = {}
         # ★ 2026-10-02：充电累计量（HTTP，24h 拉一次）—— 给 HA 能源面板
         self._charge_total_ts: dict[str, float] = {}
         self._charge_total_cache: dict[str, float] = {}
@@ -758,32 +808,65 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                 if _p not in _covered:
                     hi_paths.append(_p)
 
+            _aid_cache = getattr(self, "_account_id_cache", None)
+            if _aid_cache is None:
+                _aid_cache = {}
+                self._account_id_cache = _aid_cache
+            _rid = self._rid()
+
+            def _tpl_vars() -> dict[str, str]:
+                aid = _aid_cache.get(_rid)
+                return {"AccountId": aid} if aid else {}
+
+            def _poll_vss(paths: list[str], tv: dict[str, str]) -> dict:
+                if tv:
+                    return self.li_api.poll(paths, template_vars=tv)
+                return self.li_api.poll(paths)
+
             try:
+                _tv = _tpl_vars()
                 # 高频：每轮都拉
                 vss = await self.hass.async_add_executor_job(
-                    self.li_api.poll, hi_paths
+                    _poll_vss, hi_paths, _tv
                 )
                 # 中频：1 小时一次
                 if need_mid and mid_paths:
                     mid_vss = await self.hass.async_add_executor_job(
-                        self.li_api.poll, mid_paths)
-                    self._mid_freq_cache[self._rid()] = mid_vss.get("vss") or {}
-                    self._mid_freq_ts[self._rid()] = now
+                        _poll_vss, mid_paths, _tv)
+                    self._mid_freq_cache[_rid] = mid_vss.get("vss") or {}
+                    self._mid_freq_ts[_rid] = now
                     _LOGGER.debug("拉取中频信号 %d 个（充电/胎压/座椅）",
                                   len(self._mid_freq_cache))
-                _mid = self._mid_freq_cache.get(self._rid())
+                _mid = self._mid_freq_cache.get(_rid)
                 if _mid:
                     vss["vss"].update(_mid)
 
                 # 低频：24 小时一次
                 if need_low and lo_paths:
                     lo_vss = await self.hass.async_add_executor_job(
-                        self.li_api.poll, lo_paths)
-                    self._low_freq_cache[self._rid()] = lo_vss.get("vss") or {}
-                    self._low_freq_ts[self._rid()] = now
+                        _poll_vss, lo_paths, _tv)
+                    _lo_map = lo_vss.get("vss") or {}
+                    # ★ 从 VehicleAccounts 解析车主 AccountId，供 templatePaths 使用
+                    _va_sig = _lo_map.get(_VEHICLE_ACCOUNTS_PATH)
+                    _owner_aid = _extract_owner_account_id(
+                        _va_sig.get("value") if isinstance(_va_sig, dict) else _va_sig
+                    )
+                    if _owner_aid:
+                        _aid_cache[_rid] = _owner_aid
+                        _pending_tpl = [
+                            p for p in lo_paths
+                            if "{{" in p and p not in _lo_map
+                        ]
+                        if _pending_tpl:
+                            _tpl_vss = await self.hass.async_add_executor_job(
+                                _poll_vss, _pending_tpl, {"AccountId": _owner_aid}
+                            )
+                            _lo_map.update(_tpl_vss.get("vss") or {})
+                    self._low_freq_cache[_rid] = _lo_map
+                    self._low_freq_ts[_rid] = now
                     _LOGGER.debug("拉取低频信号 %d 个（OTA/保养/配置）",
                                   len(self._low_freq_cache))
-                _low = self._low_freq_cache.get(self._rid())
+                _low = self._low_freq_cache.get(_rid)
                 if _low:
                     vss["vss"].update(_low)
                 # 反转: {实体key: {"value":..,"ts":..}} 方便实体取值

@@ -44,11 +44,15 @@ const AUTO_BIND = {
   fields: {
     /* 顶部状态 */
     title:          { meta: true },                      // 由车型名生成
-    range_elec:     ["纯电续航(CLTC)", "纯电续航(CLTC)", "纯电续航"],
+    range_elec:     ["纯电续航(CLTC)", "纯电续航"],
     range_fuel:     ["燃油续航(CLTC)", "燃油续航"],
     range_total:    ["总续航(CLTC)", "总续航"],
+    range_mode:     ["续航显示工况"],
     /* ★ 2026-10-13：总览卡新增 */
     fuel:           ["油量"],
+    cltc_total:     ["总续航(CLTC)"],
+    cltc_elec:      ["纯电续航(CLTC)"],
+    cltc_fuel:      ["燃油续航(CLTC)"],
     wltc_total:     ["总续航(WLTC)"],
     wltc_elec:      ["纯电续航(WLTC)"],
     wltc_fuel:      ["燃油续航(WLTC)"],
@@ -89,6 +93,8 @@ const AUTO_BIND = {
     charge_power:   { name: "充电功率", domain: "sensor" },
     // 充电效率（CLTC/WLTC，km/h）—— 充电页顶部指标用 power 字段
     charge_eff:     ["充电效率(CLTC)", "充电效率(WLTC)"],
+    charge_eff_cltc:["充电效率(CLTC)"],
+    charge_eff_wltc:["充电效率(WLTC)"],
     charge_remain:  ["剩余充电时间"],
     ac_gun:         ["交流充电枪"],
     dc_gun:         ["直流充电枪"],

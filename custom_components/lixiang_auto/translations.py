@@ -225,6 +225,10 @@ VALUE_MAPS: dict[str, dict] = {
     "LRearMirro":           {0: "展开", 1: "收起"},
     #   [实测] 同 LRearMirro（左右一致，2026-10-11 车主确认）
     "RRearMirro":           {0: "展开", 1: "收起"},
+    #   [实测] 2026-12-28 理想 L9 Max 实车确认：车机与理想 App 显示 WLTC 续航时，
+    #         vss/get-batch templatePaths 返回 CarSettings.Preference.CLTCWLTC = "1"
+    #         （sourceId 为车机上报，且 LiAutoXSignal.json default="1"）；0 对应 CLTC。
+    "CLTCWLTC":             {0: "CLTC", 1: "WLTC"},
 }
 
 

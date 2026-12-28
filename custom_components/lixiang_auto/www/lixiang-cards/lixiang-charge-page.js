@@ -442,6 +442,19 @@ class LixiangChargePage extends HTMLElement {
     return (this._autoBind() || {})[field] || null;
   }
 
+  _powerEid() {
+    const c = this._config || {};
+    if (typeof c.power === "string" && c.power.includes(".")) return c.power;
+    const mEid = this._eid("range_mode");
+    const mSt = mEid && this._hass && this._hass.states ? this._hass.states[mEid] : null;
+    const mv = String((mSt && mSt.state) || "").trim().toUpperCase();
+    if (mv === "WLTC" || mv === "1") {
+      const w = this._eid("charge_eff_wltc");
+      if (w) return w;
+    }
+    return this._eid("power");
+  }
+
   /** 嵌套组也支持自动发现 */
   _eidIn(group, key) {
     const c = this._config || {};
@@ -1139,10 +1152,11 @@ class LixiangChargePage extends HTMLElement {
     }
 
     // 三项
-    const p = this._num(this._eid("power")), rm = this._num(this._eid("remain")), md = this._txt(this._eid("mode"));
+    const pEid = this._powerEid();
+    const p = this._num(pEid), rm = this._num(this._eid("remain")), md = this._txt(this._eid("mode"));
     q("#m-power").textContent = p == null ? "—" : p;
       // ★ 2026-10-14 单位跟随实体（官方是 km/hr；原来写死 kW 是错的）
-      const pSt = this._hass && this._hass.states[this._eid("power")];
+      const pSt = this._hass && this._hass.states[pEid];
       const pU = (pSt && pSt.attributes && pSt.attributes.unit_of_measurement) || "km/hr";
       const uEl = q("#u-power"); if (uEl) uEl.textContent = pU;
     // ★ 2026-10-14 官方格式：「剩余2小时7分钟」（原来显示 185 min）

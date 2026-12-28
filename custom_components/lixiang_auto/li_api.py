@@ -23,6 +23,7 @@ import hashlib
 import hmac
 import json
 import logging
+import re
 import time
 import urllib.error
 import urllib.parse
@@ -2456,15 +2457,41 @@ class LiApiClient:
             x["chargingCapacity"] = round(x["chargingCapacity"], 2)
         return {"code": 0, "data": out}
 
-    def get_vss_state(self, paths: list[str]) -> dict:
+    def get_vss_state(
+        self,
+        paths: list[str],
+        template_vars: dict[str, str] | None = None,
+    ) -> dict:
         """读取实时 VSS 信号. 返回 {path: {"value":..,"ts":..}}; 未返回的路径不含在内.
 
-        ★ 关键: 服务端对【任一无效 path】返回 400 (invalid_path), 会导致整批失败.
-        因此采用: 分批 + 失败降级(逐个重试) + 失败批次二次拆分.
+        ★ 关键:
+          1. 服务端对【任一无效 path】返回 400 (invalid_path), 会导致整批失败.
+             因此采用: 分批 + 失败降级(逐个重试) + 失败批次二次拆分.
+          2. 带 `{{Var}}` 占位符的模板路径（如 `Vehicle.{{AccountId}}.CarSettings.Preference.CLTCWLTC`）
+             不能放入 `paths`（服务端会返回 400「不能包含模版 path」），必须经由
+             `templatePaths: [{"templatePath": ..., "keyVars": {...}}]` 发送，
+             响应结果在 `templateItems` 中返回。
         """
         tok = self._get_scoped("vss", SCOPE_VSS, AUD_VSS)
         out: dict = {}
         B = 50
+        tv = template_vars or {}
+
+        plain_paths = [p for p in paths if "{{" not in p]
+        tpl_entries: list[dict] = []
+        for tp in paths:
+            if "{{" not in tp:
+                continue
+            var_names = re.findall(r"\{\{(\w+)\}\}", tp)
+            if not var_names:
+                continue
+            key_vars = {
+                name: str(tv[name]).strip()
+                for name in var_names
+                if tv.get(name) not in (None, "")
+            }
+            if len(key_vars) == len(var_names):
+                tpl_entries.append({"templatePath": tp, "keyVars": key_vars})
 
         def _one_batch(batch: list[str]) -> bool:
             """返回 True 表示成功(无 400)."""
@@ -2485,6 +2512,26 @@ class LiApiClient:
                 dp = it.get("dp") or {}
                 out[it["path"]] = {"value": dp.get("value"),
                                    "ts": (dp.get("tsFormat") or "")[:19]}
+            return True
+
+        def _one_tpl_batch(batch: list[dict]) -> bool:
+            """拉取一批模板路径（templatePaths → templateItems）."""
+            body = json.dumps({"vin": self._vin, "templatePaths": batch})
+            try:
+                resp = self._signed_call(
+                    "POST", "/ssp-cloud-vss-service/mobile/vss/get-batch", body, tok)
+            except LiApiError as err:
+                if "400" in str(err) or "invalid_path" in str(err):
+                    return False
+                if is_token_expired(err):
+                    raise _TokenExpired(str(err)) from err
+                raise
+            for it in resp.get("templateItems") or []:
+                dp = it.get("dp") or {}
+                tpath = it.get("templatePath") or it.get("path")
+                if tpath:
+                    out[tpath] = {"value": dp.get("value"),
+                                  "ts": (dp.get("tsFormat") or "")[:19]}
             return True
 
         def _fetch(batch: list[str], depth: int = 0) -> None:
@@ -2521,11 +2568,34 @@ class LiApiClient:
             _fetch(batch[mid:], depth + 1)
             return
 
-        for i in range(0, len(paths), B):
-            _fetch(paths[i:i + B])
+        def _fetch_tpl(batch: list[dict], depth: int = 0) -> None:
+            if not batch:
+                return
+            if _one_tpl_batch(batch):
+                return
+            if len(batch) == 1:
+                _LOGGER.debug("VSS templatePath 无效, 跳过: %s",
+                              batch[0].get("templatePath"))
+                return
+            if depth >= 4:
+                for one in batch:
+                    _one_tpl_batch([one])
+                return
+            mid = len(batch) // 2
+            _fetch_tpl(batch[:mid], depth + 1)
+            _fetch_tpl(batch[mid:], depth + 1)
+
+        for i in range(0, len(plain_paths), B):
+            _fetch(plain_paths[i:i + B])
+        for i in range(0, len(tpl_entries), B):
+            _fetch_tpl(tpl_entries[i:i + B])
         return out
 
-    def poll(self, paths: list[str]) -> dict:
+    def poll(
+        self,
+        paths: list[str],
+        template_vars: dict[str, str] | None = None,
+    ) -> dict:
         """coordinator 周期调用: 返回 {"vss": {path: value}, "polled_at": ...}.
 
         ★ 401 自动重试 (2026-09-23): VSS token 缓存可能因服务端提前失效而 401，
@@ -2533,7 +2603,7 @@ class LiApiClient:
         """
         # ★ 2026-09-23：重试逻辑收敛到 policy.run_with_retry（原先手写 try/except）
         state = run_with_retry(
-            lambda: self.get_vss_state(paths),
+            lambda: self.get_vss_state(paths, template_vars=template_vars),
             on_token_expired=self.invalidate_tokens,
             policy=POLICY_VSS,
         )
