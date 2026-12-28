@@ -287,6 +287,12 @@ class VehicleAbility:
     # ------------------------------------------------------------------
     # ① 等价 App 的 getAbilityLeven(tag)
     # ------------------------------------------------------------------
+    def temperature_level_support_version(self, tag: str) -> str:
+        for item in ((self._cfg or {}).get("temp") or {}).get("config") or []:
+            if item.get("key") == tag:
+                return str(item.get("levelSupportVersion") or "")
+        return ""
+
     def ability_level(self, tag: str) -> int:
         """能力等级（等价 App 的 getAbilityLeven）。
 
