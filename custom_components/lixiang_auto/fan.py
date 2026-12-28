@@ -159,16 +159,6 @@ SEAT_FANS = (
      "seat_tm_heat", "thirdMSeatHeatSw", "三排座椅", "thirdMSeatHeatSw"),
     ("seat_tr_heat", "三排右座椅加热", "mdi:car-seat-heater",
      "seat_tr_heat", "thirdRSeatHeatSw", "三排座椅", "thirdRSeatSw"),
-    # ★ 2026-09-28 移除方向盘加热（用户反馈「实际只有开关功能，没有三档」）
-    #   它曾在 fan 平台暴露 0-3 档，但协议层根本无法下发档位：
-    #     · switch.py 的 _AC_ONOFF_TYPES 白名单【本来】就含 strgWhlHeatSw
-    #       → 发送时一律折成 "ON"/"OFF"，档位被静默丢弃
-    #     · 该白名单来自 App 的 XVehicleJobHelper$Companion
-    #         .customVehicleACControl 的 listOf
-    #     · VSS 路径名为 WheelWarmStatus.WarmOnOff（OnOff）
-    #     · 翻译表 WarmOnOff 只有 {0:关闭, 1:开启}
-    #   → fan UI 承诺了服务端不支持的能力（虚假的可控能力）。
-    #   现改由 switch 平台提供真正的开关，见 switch.py 的 SWITCHES。
 )
 
 
@@ -241,6 +231,14 @@ async def async_setup_entry(
         # ★ 只传前 5 个位置参数（构造器签名不变）
         entities.append(LiCarSeatFan(coordinator, li_api, device_info, vin,
                                      *spec[:5]))
+
+    from .wheel_heat import uses_wheel_heat_levels
+
+    if features.get("方向盘加热", True) and uses_wheel_heat_levels(data):
+        entities.append(LiCarSeatFan(
+            coordinator, li_api, device_info, vin,
+            "wheel_heat", "方向盘加热", "mdi:steering", "wheel_heat", "strgWhlHeatSwV2",
+        ))
 
     if entities:
         _LOGGER.info("座椅实体: %d 个%s", len(entities),

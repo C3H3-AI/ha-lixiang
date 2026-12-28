@@ -163,19 +163,8 @@ def _state_signal_present(coordinator, state_key: str | None) -> bool:
 
 
 SWITCHES = (
-    # ★ 2026-09-28 方向盘加热从 fan 平台迁回 switch（用户反馈「只有开关，没有三档」）
-    #
-    #   曾放在 fan 平台暴露 0-3 档 —— 那是错的，协议层无法下发档位：
-    #     · 本文件的 _AC_ONOFF_TYPES 白名单【本来】就含 strgWhlHeatSw
-    #       → _build_ac_ctrl_data 一律折成 "ON"/"OFF"，档位被静默丢弃
-    #     · 白名单来源：App 的 XVehicleJobHelper$Companion
-    #         .customVehicleACControl 的 listOf
-    #     · VSS 路径 WheelWarmStatus.WarmOnOff（OnOff 语义）
-    #     · 翻译表 WarmOnOff 仅 {0:关闭, 1:开启}
-    #   → 真正的能力就是【开/关】。详见 fan.py 中同段说明。
-    #
-    #   状态源：wheel_heat 信号（path Vehicle.Cabin.WheelWarmStatus.WarmOnOff）
-    #   门控：features["方向盘加热"]（= 能力表 strgWhlHeatSw 存在）
+    # Legacy steering-wheel command is binary. Vehicles with confirmed
+    # level support register the V2 selector instead.
     ("wheel_heat", "方向盘加热", "mdi:steering",
      "wheel_heat", "strgWhlHeatSw", "方向盘加热"),
 
@@ -339,6 +328,9 @@ async def async_setup_entry(
         return
     # 按车型功能过滤（features 由 __init__.py 探测; 缺失则全部创建）
     features = (hass.data[DOMAIN][config_entry.entry_id].get("features") or {})
+    from .wheel_heat import uses_wheel_heat_levels
+
+    wheel_heat_levels = uses_wheel_heat_levels(data)
     specs = [
         spec for spec in SWITCHES
         if len(spec) < 6 or features.get(spec[5], True)
@@ -347,6 +339,7 @@ async def async_setup_entry(
         #   所以按【车机是否上报该状态】决定：能上报 LRearMirro/RRearMirro
         #   才说明这台车真能电动折叠；手动镜的老车自然不出现该实体。
         #   （前排通风全系都有且无状态回读 → 不走这条）
+        and (spec[0] != "wheel_heat" or not wheel_heat_levels)
         and _state_signal_present(coordinator, spec[3])
     ]
     skipped = [spec[1] for spec in SWITCHES if spec not in specs]
