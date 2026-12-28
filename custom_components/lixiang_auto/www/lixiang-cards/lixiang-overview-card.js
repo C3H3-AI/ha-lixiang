@@ -341,6 +341,24 @@ class LixiangOverviewCard extends __Base {
     return (this._autoBind() || {})[field] || null;
   }
 
+  _hasManual(field) {
+    const m = (this._config.entities || {})[field];
+    return (typeof m === "string" && m.includes(".")) || !!(m && typeof m === "object" && m.entity);
+  }
+
+  /** 按车机「续航显示工况」判定是否应优先显示 WLTC */
+  _isWltc() {
+    const v = String(this.state("range_mode") || "").trim().toUpperCase();
+    return v === "WLTC" || v === "1";
+  }
+
+  /** 续航字段：手填优先，否则按「续航显示工况」自动切换 WLTC / CLTC */
+  _rangeField(baseField, wltcField) {
+    if (this._hasManual(baseField)) return baseField;
+    if (this._isWltc() && this.num(wltcField) !== null) return wltcField;
+    return baseField;
+  }
+
   _st(field) { const id = this._eid(field); return (id && this._hass) ? this._hass.states[id] : null; }
   state(field) { const s = this._st(field); return s ? s.state : undefined; }
   _num(v) {
@@ -411,7 +429,7 @@ class LixiangOverviewCard extends __Base {
   _lastUpdated() {
     const h = this._hass; if (!h) return null;
     let best = 0;
-    for (const f of ["battery", "range_total", "range_elec", "online", "status"]) {
+    for (const f of ["battery", "range_total", "range_elec", "wltc_total", "wltc_elec", "online", "status"]) {
       const s = this._st(f);
       if (s && s.last_updated) {
         const t = Date.parse(s.last_updated);
@@ -433,6 +451,7 @@ class LixiangOverviewCard extends __Base {
     const h = this._hass;
     if (!h) return "";
     const fields = ["battery", "range_total", "range_elec", "range_fuel", "fuel",
+      "range_mode", "wltc_elec", "wltc_fuel", "cltc_total",
       "tire_lf", "tire_rf", "tire_lr", "tire_rr", "room_temp", "target_temp",
       "ac", "charge_status", "charge_power", "charge_remain", "online", "status",
       "sentry", "total_km", "month_km", "wltc_total", "charge_voltage",
@@ -506,6 +525,12 @@ class LixiangOverviewCard extends __Base {
     const sentryText = sentry === "on" ? "哨兵开启" : sentry === "off" ? "哨兵关闭" : "哨兵未知";
     const chargeText = charge === undefined ? "充电状态未知" : String(charge);
 
+    const totalField = this._rangeField("range_total", "wltc_total");
+    const elecField = this._rangeField("range_elec", "wltc_elec");
+    const fuelField = this._rangeField("range_fuel", "wltc_fuel");
+    const altRangeLabel = totalField === "wltc_total" ? "CLTC 总续航" : "WLTC 总续航";
+    const altRangeField = totalField === "wltc_total" ? "cltc_total" : "wltc_total";
+
     this._body.innerHTML = `
       <div class="main">
         <section class="identity">
@@ -523,9 +548,9 @@ class LixiangOverviewCard extends __Base {
 
         <section class="energy">
           <div class="range-main"><span>总续航</span>
-            <b>${this.fmt("range_total")} <small>km</small></b></div>
-          ${meter("电池电量", "battery", "range_elec", "electric", this._pct("battery"))}
-          ${meter("油量", "fuel", "range_fuel", "fuel", this._pct("fuel"))}
+            <b>${this.fmt(totalField)} <small>km</small></b></div>
+          ${meter("电池电量", "battery", elecField, "electric", this._pct("battery"))}
+          ${meter("油量", "fuel", fuelField, "fuel", this._pct("fuel"))}
           <div class="charge"><span>${this.esc(chargeText)}</span>
             <b>${this.num("charge_power") === null ? "—" : this.fmt("charge_power", 1) + " kW"}</b></div>
         </section>
@@ -560,7 +585,7 @@ class LixiangOverviewCard extends __Base {
       <details class="details" ${open ? "open" : ""}>
         <summary>更多车辆数据</summary>
         <div class="detail-grid">
-          ${stat("WLTC 总续航", avail("wltc_total", "km", 0))}
+          ${stat(altRangeLabel, avail(altRangeField, "km", 0))}
           ${stat("充电电压", avail("charge_voltage", "V", 0))}
           ${stat("充电电流", avail("charge_current", "A", 1))}
           ${stat("剩余充电时间", this.num("charge_remain") === null ? "—" : this.fmt("charge_remain", 0) + " 分钟")}

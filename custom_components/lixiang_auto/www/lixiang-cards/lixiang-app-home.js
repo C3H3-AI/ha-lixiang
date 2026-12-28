@@ -1213,6 +1213,25 @@ class LixiangAppHome extends HTMLElement {
     return (this._autoBind() || {})[field] || null;
   }
 
+  /** 按车机「续航显示工况」判定是否应优先显示 WLTC */
+  _isWltc() {
+    const st = this._st(this._eid("range_mode"));
+    const v = String((st && st.state) || "").trim().toUpperCase();
+    return v === "WLTC" || v === "1";
+  }
+
+  /** 续航类实体：手填配置优先，否则按「续航显示工况」在 WLTC/CLTC 间自动切换 */
+  _rangeEid(baseField, wltcField) {
+    const c = this._config || {};
+    const manual = c[baseField];
+    if (typeof manual === "string" && manual.includes(".")) return manual;
+    if (this._isWltc()) {
+      const w = this._eid(wltcField);
+      if (w && this._num(w) !== null) return w;
+    }
+    return this._eid(baseField);
+  }
+
   /** 嵌套组（quick / switches / numbers …）也支持自动发现 */
   _eidIn(group, key) {
     const c = this._config || {};
@@ -2284,14 +2303,16 @@ class LixiangAppHome extends HTMLElement {
       || "理想汽车";
     q("#t").textContent = _title;
     if (_mdl) q("#t").setAttribute("title", `${_title}（自动识别）`);
-    const rg = this._num(this._eid("range_elec")), soc = this._num(this._eid("battery")), fu = this._num(this._eid("range_fuel"));
+    const rgEid = this._rangeEid("range_elec", "wltc_elec");
+    const fuEid = this._rangeEid("range_fuel", "wltc_fuel");
+    const rg = this._num(rgEid), soc = this._num(this._eid("battery")), fu = this._num(fuEid);
     const vR = q("#v-range"), vS = q("#v-soc");
     vR.textContent = rg == null ? "—" : Math.round(rg);
     vR.className = "v" + (rg == null ? " na" : "");
     vS.textContent = soc == null ? "—" : soc;
     vS.className = "v" + (soc == null ? " na" : "");
     const rgf = q("#rg-fuel");
-    if (this._eid("range_fuel") && this._st(this._eid("range_fuel"))) {
+    if (fuEid && this._st(fuEid)) {
       rgf.style.display = "";
       q("#v-fuel").textContent = fu == null ? "—" : Math.round(fu);
     } else rgf.style.display = "none";

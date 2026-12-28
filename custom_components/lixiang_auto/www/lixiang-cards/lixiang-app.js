@@ -87,7 +87,8 @@ function _loadCards() {
       })
     )
   ).then(() => {
-    // 自动绑定引擎（可选，缺失时子卡片会自行降级）
+    // 自动绑定引擎（单文件包已加载时不再重复 import，避免命中无 ?v= 缓存覆盖新版）
+    if (window.LixiangAutoBind) return;
     return import(/* @vite-ignore */ `${base}lixiang-auto-bind.js`).catch(() => {});
   });
   return __loading;

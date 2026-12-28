@@ -1869,6 +1869,25 @@ class LixiangAppHome extends HTMLElement {
     return (this._autoBind() || {})[field] || null;
   }
 
+  /** 按车机「续航显示工况」判定是否应优先显示 WLTC */
+  _isWltc() {
+    const st = this._st(this._eid("range_mode"));
+    const v = String((st && st.state) || "").trim().toUpperCase();
+    return v === "WLTC" || v === "1";
+  }
+
+  /** 续航类实体：手填配置优先，否则按「续航显示工况」在 WLTC/CLTC 间自动切换 */
+  _rangeEid(baseField, wltcField) {
+    const c = this._config || {};
+    const manual = c[baseField];
+    if (typeof manual === "string" && manual.includes(".")) return manual;
+    if (this._isWltc()) {
+      const w = this._eid(wltcField);
+      if (w && this._num(w) !== null) return w;
+    }
+    return this._eid(baseField);
+  }
+
   /** 嵌套组（quick / switches / numbers …）也支持自动发现 */
   _eidIn(group, key) {
     const c = this._config || {};
@@ -2940,14 +2959,16 @@ class LixiangAppHome extends HTMLElement {
       || "理想汽车";
     q("#t").textContent = _title;
     if (_mdl) q("#t").setAttribute("title", `${_title}（自动识别）`);
-    const rg = this._num(this._eid("range_elec")), soc = this._num(this._eid("battery")), fu = this._num(this._eid("range_fuel"));
+    const rgEid = this._rangeEid("range_elec", "wltc_elec");
+    const fuEid = this._rangeEid("range_fuel", "wltc_fuel");
+    const rg = this._num(rgEid), soc = this._num(this._eid("battery")), fu = this._num(fuEid);
     const vR = q("#v-range"), vS = q("#v-soc");
     vR.textContent = rg == null ? "—" : Math.round(rg);
     vR.className = "v" + (rg == null ? " na" : "");
     vS.textContent = soc == null ? "—" : soc;
     vS.className = "v" + (soc == null ? " na" : "");
     const rgf = q("#rg-fuel");
-    if (this._eid("range_fuel") && this._st(this._eid("range_fuel"))) {
+    if (fuEid && this._st(fuEid)) {
       rgf.style.display = "";
       q("#v-fuel").textContent = fu == null ? "—" : Math.round(fu);
     } else rgf.style.display = "none";
@@ -3801,6 +3822,19 @@ class LixiangChargePage extends HTMLElement {
     return (this._autoBind() || {})[field] || null;
   }
 
+  _powerEid() {
+    const c = this._config || {};
+    if (typeof c.power === "string" && c.power.includes(".")) return c.power;
+    const mEid = this._eid("range_mode");
+    const mSt = mEid && this._hass && this._hass.states ? this._hass.states[mEid] : null;
+    const mv = String((mSt && mSt.state) || "").trim().toUpperCase();
+    if (mv === "WLTC" || mv === "1") {
+      const w = this._eid("charge_eff_wltc");
+      if (w) return w;
+    }
+    return this._eid("power");
+  }
+
   /** 嵌套组也支持自动发现 */
   _eidIn(group, key) {
     const c = this._config || {};
@@ -4498,10 +4532,11 @@ class LixiangChargePage extends HTMLElement {
     }
 
     // 三项
-    const p = this._num(this._eid("power")), rm = this._num(this._eid("remain")), md = this._txt(this._eid("mode"));
+    const pEid = this._powerEid();
+    const p = this._num(pEid), rm = this._num(this._eid("remain")), md = this._txt(this._eid("mode"));
     q("#m-power").textContent = p == null ? "—" : p;
       // ★ 2026-10-14 单位跟随实体（官方是 km/hr；原来写死 kW 是错的）
-      const pSt = this._hass && this._hass.states[this._eid("power")];
+      const pSt = this._hass && this._hass.states[pEid];
       const pU = (pSt && pSt.attributes && pSt.attributes.unit_of_measurement) || "km/hr";
       const uEl = q("#u-power"); if (uEl) uEl.textContent = pU;
     // ★ 2026-10-14 官方格式：「剩余2小时7分钟」（原来显示 185 min）
@@ -11281,6 +11316,24 @@ class LixiangOverviewCard extends __Base {
     return (this._autoBind() || {})[field] || null;
   }
 
+  _hasManual(field) {
+    const m = (this._config.entities || {})[field];
+    return (typeof m === "string" && m.includes(".")) || !!(m && typeof m === "object" && m.entity);
+  }
+
+  /** 按车机「续航显示工况」判定是否应优先显示 WLTC */
+  _isWltc() {
+    const v = String(this.state("range_mode") || "").trim().toUpperCase();
+    return v === "WLTC" || v === "1";
+  }
+
+  /** 续航字段：手填优先，否则按「续航显示工况」自动切换 WLTC / CLTC */
+  _rangeField(baseField, wltcField) {
+    if (this._hasManual(baseField)) return baseField;
+    if (this._isWltc() && this.num(wltcField) !== null) return wltcField;
+    return baseField;
+  }
+
   _st(field) { const id = this._eid(field); return (id && this._hass) ? this._hass.states[id] : null; }
   state(field) { const s = this._st(field); return s ? s.state : undefined; }
   _num(v) {
@@ -11351,7 +11404,7 @@ class LixiangOverviewCard extends __Base {
   _lastUpdated() {
     const h = this._hass; if (!h) return null;
     let best = 0;
-    for (const f of ["battery", "range_total", "range_elec", "online", "status"]) {
+    for (const f of ["battery", "range_total", "range_elec", "wltc_total", "wltc_elec", "online", "status"]) {
       const s = this._st(f);
       if (s && s.last_updated) {
         const t = Date.parse(s.last_updated);
@@ -11373,6 +11426,7 @@ class LixiangOverviewCard extends __Base {
     const h = this._hass;
     if (!h) return "";
     const fields = ["battery", "range_total", "range_elec", "range_fuel", "fuel",
+      "range_mode", "wltc_elec", "wltc_fuel", "cltc_total",
       "tire_lf", "tire_rf", "tire_lr", "tire_rr", "room_temp", "target_temp",
       "ac", "charge_status", "charge_power", "charge_remain", "online", "status",
       "sentry", "total_km", "month_km", "wltc_total", "charge_voltage",
@@ -11446,6 +11500,12 @@ class LixiangOverviewCard extends __Base {
     const sentryText = sentry === "on" ? "哨兵开启" : sentry === "off" ? "哨兵关闭" : "哨兵未知";
     const chargeText = charge === undefined ? "充电状态未知" : String(charge);
 
+    const totalField = this._rangeField("range_total", "wltc_total");
+    const elecField = this._rangeField("range_elec", "wltc_elec");
+    const fuelField = this._rangeField("range_fuel", "wltc_fuel");
+    const altRangeLabel = totalField === "wltc_total" ? "CLTC 总续航" : "WLTC 总续航";
+    const altRangeField = totalField === "wltc_total" ? "cltc_total" : "wltc_total";
+
     this._body.innerHTML = `
       <div class="main">
         <section class="identity">
@@ -11463,9 +11523,9 @@ class LixiangOverviewCard extends __Base {
 
         <section class="energy">
           <div class="range-main"><span>总续航</span>
-            <b>${this.fmt("range_total")} <small>km</small></b></div>
-          ${meter("电池电量", "battery", "range_elec", "electric", this._pct("battery"))}
-          ${meter("油量", "fuel", "range_fuel", "fuel", this._pct("fuel"))}
+            <b>${this.fmt(totalField)} <small>km</small></b></div>
+          ${meter("电池电量", "battery", elecField, "electric", this._pct("battery"))}
+          ${meter("油量", "fuel", fuelField, "fuel", this._pct("fuel"))}
           <div class="charge"><span>${this.esc(chargeText)}</span>
             <b>${this.num("charge_power") === null ? "—" : this.fmt("charge_power", 1) + " kW"}</b></div>
         </section>
@@ -11500,7 +11560,7 @@ class LixiangOverviewCard extends __Base {
       <details class="details" ${open ? "open" : ""}>
         <summary>更多车辆数据</summary>
         <div class="detail-grid">
-          ${stat("WLTC 总续航", avail("wltc_total", "km", 0))}
+          ${stat(altRangeLabel, avail(altRangeField, "km", 0))}
           ${stat("充电电压", avail("charge_voltage", "V", 0))}
           ${stat("充电电流", avail("charge_current", "A", 1))}
           ${stat("剩余充电时间", this.num("charge_remain") === null ? "—" : this.fmt("charge_remain", 0) + " 分钟")}
@@ -11791,7 +11851,8 @@ function _loadCards() {
       })
     )
   ).then(() => {
-    // 自动绑定引擎（可选，缺失时子卡片会自行降级）
+    // 自动绑定引擎（单文件包已加载时不再重复 import，避免命中无 ?v= 缓存覆盖新版）
+    if (window.LixiangAutoBind) return;
     return import(/* @vite-ignore */ `${base}lixiang-auto-bind.js`).catch(() => {});
   });
   return __loading;
@@ -12298,11 +12359,15 @@ const AUTO_BIND = {
   fields: {
     /* 顶部状态 */
     title:          { meta: true },                      // 由车型名生成
-    range_elec:     ["纯电续航(CLTC)", "纯电续航(CLTC)", "纯电续航"],
+    range_elec:     ["纯电续航(CLTC)", "纯电续航"],
     range_fuel:     ["燃油续航(CLTC)", "燃油续航"],
     range_total:    ["总续航(CLTC)", "总续航"],
+    range_mode:     ["续航显示工况"],
     /* ★ 2026-10-13：总览卡新增 */
     fuel:           ["油量"],
+    cltc_total:     ["总续航(CLTC)"],
+    cltc_elec:      ["纯电续航(CLTC)"],
+    cltc_fuel:      ["燃油续航(CLTC)"],
     wltc_total:     ["总续航(WLTC)"],
     wltc_elec:      ["纯电续航(WLTC)"],
     wltc_fuel:      ["燃油续航(WLTC)"],
@@ -12343,6 +12408,8 @@ const AUTO_BIND = {
     charge_power:   { name: "充电功率", domain: "sensor" },
     // 充电效率（CLTC/WLTC，km/h）—— 充电页顶部指标用 power 字段
     charge_eff:     ["充电效率(CLTC)", "充电效率(WLTC)"],
+    charge_eff_cltc:["充电效率(CLTC)"],
+    charge_eff_wltc:["充电效率(WLTC)"],
     charge_remain:  ["剩余充电时间"],
     ac_gun:         ["交流充电枪"],
     dc_gun:         ["直流充电枪"],
