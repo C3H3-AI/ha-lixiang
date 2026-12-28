@@ -1053,7 +1053,16 @@ class LiCarCoordinator(DataUpdateCoordinator[dict]):
                     if not _skip_vss_warn:
                         _LOGGER.warning("VSS 实时信号轮询失败: %s", err)
 
-
+                # ★ 2026-12-28：X 系 VSS 轮询失败（偶发 401 / 网络抖动）时，
+                #   保留上一帧 vss —— 否则 data 里没有 "vss" 键，所有实体一闪
+                #   变成 unavailable（直到下一次轮询成功）。M 系已在上面用
+                #   real-time-state 填过 data["vss"]，这里只处理非 M 系。
+                if not getattr(self, "_use_realtime_state", False) and not data.get("vss"):
+                    _prev = (self.data or {}).get("vss") if self.data else None
+                    data["vss"] = dict(_prev or {})
+                    data["vss_polled_at"] = (self.data or {}).get("vss_polled_at")
+                    if _prev:
+                        data["vss_skipped"] = "VSS 轮询失败，保留上一帧"
 
         data["charge_total_kwh"] = _charge_kwh
         data["tasks"] = _tasks

@@ -276,3 +276,23 @@ def test_control_error_submitted_flag():
     from lixiang_auto.limesh import client as C
     assert C.ControlError("x").submitted is None
     assert C.ControlError("x", submitted=False).submitted is False
+
+
+def test_vss_poll_failure_keeps_previous_vss(li_api, coordinator_cls):
+    """X 系 VSS 轮询失败（偶发 401）时保留上一帧 vss，不让实体全变 unavailable。"""
+    api, coordinator = _polling_client(li_api, coordinator_cls)
+    _refresh(api, coordinator, json.dumps({"hmi_platform": "6"}))
+    prev_vss = dict(coordinator.data["vss"])
+    # 第一次成功后有数据；现在让 poll 抛错（模拟 401）
+    def boom(paths, *a, **k):
+        raise li_api.LiApiError("POST /ssp-cloud-vss-service/mobile/vss/get-batch: HTTP 401")
+    api.poll = boom
+    # mock 的 client.update() 必须每次返回新 dict（默认 return_value={} 是同一个对象，
+    # 上一轮写进去的 vss 会残留在里面 → 测不到「保留上一帧」分支）
+    async def _fresh_update():
+        return {}
+    coordinator.client = types.SimpleNamespace(update=_fresh_update)
+    data = asyncio.run(coordinator._async_update_data())
+    assert data is not None
+    assert data.get("vss") == prev_vss
+    assert data.get("vss_skipped")
