@@ -4,6 +4,27 @@
 
 ---
 
+## [1.8.13] — 2026-12-28
+
+### 修复
+
+- **续航显示工况（CLTC / WLTC）支持模板路径**（PR #183，作者 lifanxi）：
+  - 带 `{{AccountId}}` 的模板路径（`Vehicle.{{AccountId}}.CarSettings.Preference.CLTCWLTC`）
+    不再放进 `paths`（服务端 400），改走 `templatePaths: [{templatePath, keyVars}]`，
+    从 `templateItems` 读；`AccountId` 取 `Vehicle.Account.Cloud.VehicleAccounts` 里 owner 账号
+  - 补 `CLTCWLTC` 翻译（0=CLTC，1=WLTC）
+  - 前端卡片按工况自动切换 CLTC / WLTC（`lixiang-auto-bind.js` / `lixiang-app-home.js` /
+    `lixiang-overview-card.js` / `lixiang-charge-page.js`），`lixiang-app.js` 补
+    `window.LixiangAutoBind` 判断防旧缓存
+- 测试：`test_range_mode_auto_switch.py` 在 Node 26 下兼容（`navigator` 只读 → `Object.defineProperty`）
+
+### 补记（此前发布漏写 CHANGELOG）
+
+- v1.8.11：#181 三档方向盘加热（`wheel_heat.py` + `fan.py`/`switch.py` 支持）+ 状态门控顺序修正
+- v1.8.12：移除 app_config 中未使用的 WeChat App ID
+
+---
+
 ## [1.8.10] — 2026-12-23
 
 ### 新增
