@@ -236,7 +236,7 @@ globalThis.HTMLElement = class {{ constructor() {{}} attachShadow() {{ return {{
 globalThis.Image = class {{}};
 globalThis.matchMedia = () => ({{ matches: false, addEventListener() {{}} }});
 globalThis.document = {{ createElement: () => ({{ innerHTML: "", querySelector: () => ({{}}) }}) }};
-globalThis.navigator = {{ userAgent: "" }};
+Object.defineProperty(globalThis, "navigator", {{ value: {{ userAgent: "" }}, configurable: true }});
 globalThis.localStorage = {{ getItem: () => null, setItem: () => {{}} }};
 globalThis.location = {{ pathname: "/", href: "http://localhost/" }};
 globalThis.history = {{ state: null, pushState: () => {{}}, back: () => {{}} }};
