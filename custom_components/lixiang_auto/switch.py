@@ -339,8 +339,8 @@ async def async_setup_entry(
         #   所以按【车机是否上报该状态】决定：能上报 LRearMirro/RRearMirro
         #   才说明这台车真能电动折叠；手动镜的老车自然不出现该实体。
         #   （前排通风全系都有且无状态回读 → 不走这条）
-        and (spec[0] != "wheel_heat" or not wheel_heat_levels)
         and _state_signal_present(coordinator, spec[3])
+        and (spec[0] != "wheel_heat" or not wheel_heat_levels)
     ]
     skipped = [spec[1] for spec in SWITCHES if spec not in specs]
     if skipped:
