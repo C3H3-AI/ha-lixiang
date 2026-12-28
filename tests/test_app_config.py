@@ -140,3 +140,9 @@ class TestAppConfig:
     def test_has_sub_token_data(self):
         cfg = ac.load_app_config()
         assert "subTokenData" in cfg
+
+    def test_no_wechat_app_id(self):
+        """GitHub Secret Scanning 告警 #1：App 配置不应含微信 App ID。"""
+        raw = (_CFG / "app_config.json").read_text(encoding="utf-8")
+        assert "wxAppId" not in ac.load_app_config()
+        assert "wx30edfaa113a9f29b" not in raw
